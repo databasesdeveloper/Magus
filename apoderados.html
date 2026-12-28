@@ -21,6 +21,7 @@
 </div>
 <div id="portal" class="hidden py-10"><div class="flex flex-wrap justify-between gap-4 items-center"><div><p class="eyebrow">Portal de apoderados</p><h1 class="text-3xl font-black mt-2">Bienvenido a Magus</h1><p class="muted" id="usuario"></p></div><button id="logout" class="btn btn-light">Cerrar sesión</button></div>
   <section class="card panel mt-8"><h2 class="text-xl font-black">Mis datos y responsables</h2><p id="perfil-info" class="muted mt-2">Estos datos y fotos son privados. Solo tú y la administración pueden verlos. Puedes agregar hasta dos responsables para tu cuenta.</p>
+    <div id="perfil-resumen" class="hidden mt-5"><div id="perfil-resumen-contenido"></div><button id="perfil-editar" class="btn btn-light mt-5" type="button">Editar mis datos</button></div>
     <form id="perfil-form" class="form-grid mt-5"><div class="form-grid two">
       <label class="form-label">Nombre <input class="field mt-1" name="nombre" autocomplete="given-name" maxlength="100" required></label>
       <label class="form-label">Apellido <input class="field mt-1" name="apellido" autocomplete="family-name" maxlength="100" required></label>
@@ -32,7 +33,7 @@
     </div>
     <fieldset class="form-grid"><legend class="font-bold">Responsable 1 (opcional)</legend><label class="form-label">Nombre completo <input class="field mt-1" name="responsable_1_nombre" maxlength="200"></label><label class="form-label">Foto <input class="field mt-1" name="responsable_1_foto" type="file" accept="image/*"><span id="responsable-1-estado" class="muted text-sm"></span></label><button class="btn btn-light btn-small hidden" type="button" data-foto-perfil="responsable_1_foto_ruta">Ver foto</button></fieldset>
     <fieldset class="form-grid"><legend class="font-bold">Responsable 2 (opcional)</legend><label class="form-label">Nombre completo <input class="field mt-1" name="responsable_2_nombre" maxlength="200"></label><label class="form-label">Foto <input class="field mt-1" name="responsable_2_foto" type="file" accept="image/*"><span id="responsable-2-estado" class="muted text-sm"></span></label><button class="btn btn-light btn-small hidden" type="button" data-foto-perfil="responsable_2_foto_ruta">Ver foto</button></fieldset>
-    <p class="muted text-sm">Para quitar un responsable, borra su nombre y guarda. Para conservar una foto, deja vacío el selector de archivo.</p><button class="btn btn-primary" type="submit">Guardar mis datos</button></form>
+    <p class="muted text-sm">Para quitar un responsable, borra su nombre y guarda. Para conservar una foto, deja vacío el selector de archivo.</p><div class="form-actions"><button class="btn btn-primary" type="submit">Guardar mis datos</button><button id="perfil-cancelar" class="btn btn-light hidden" type="button">Cancelar</button></div></form>
   </section><div id="contenido" class="mt-8"></div></div>
 </main><div id="impresion"></div>
 </body></html>

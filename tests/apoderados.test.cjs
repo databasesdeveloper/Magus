@@ -13,9 +13,19 @@ function crearEntorno() {
   let signup = null;
   let consultaAlumnos = 0;
   let fallarGuardado = false;
+  let fallarFoto = false;
   const elemento = id => ({
     id, dataset: {}, disabled: false, textContent: '', innerHTML: '',
-    classList: { add() {}, remove() {}, toggle() {} },
+    classList: {
+      valores: new Set(),
+      add(clase) { this.valores.add(clase); },
+      remove(clase) { this.valores.delete(clase); },
+      toggle(clase, forzar) {
+        if (forzar ?? !this.valores.has(clase)) this.valores.add(clase);
+        else this.valores.delete(clase);
+      },
+      contains(clase) { return this.valores.has(clase); }
+    },
     addEventListener(tipo, fn) { handlers[`${id}:${tipo}`] = fn; },
     replaceChildren() {}
   });
@@ -26,7 +36,8 @@ function crearEntorno() {
   const submit = { disabled: false };
   const perfil = { ...elemento('perfil-form'), elements: campos(), reset() {}, querySelector: () => submit };
   const ids = ['auth-submit', 'registro-info', 'registro-datos', 'resend-confirmation', 'logout', 'portal', 'auth',
-    'contenido', 'usuario', 'foto-estado', 'responsable-1-estado', 'responsable-2-estado'];
+    'contenido', 'usuario', 'foto-estado', 'responsable-1-estado', 'responsable-2-estado',
+    'perfil-resumen', 'perfil-resumen-contenido', 'perfil-editar', 'perfil-cancelar'];
   const elementos = Object.fromEntries(ids.map(id => [id, elemento(id)]));
   elementos['auth-form'] = auth;
   elementos['perfil-form'] = perfil;
@@ -55,7 +66,10 @@ function crearEntorno() {
     },
     storage: { from: () => ({
       upload: async path => { subidas.push(path); return { data: {} }; },
-      remove: async paths => { eliminadas.push(...paths); return { data: {} }; }
+      remove: async paths => { eliminadas.push(...paths); return { data: {} }; },
+      createSignedUrl: async path => fallarFoto
+        ? { error: new Error('Foto no disponible') }
+        : { data: { signedUrl: `https://imagenes.example/${path}` } }
     }) }
   };
   const sandbox = {
@@ -70,7 +84,9 @@ function crearEntorno() {
     $: selector => elementos[selector.slice(1)],
     datos: form => Object.fromEntries(Object.entries(form.elements).map(([key, value]) => [key, value.value])),
     comprobar: result => { if (result.error) throw result.error; return result.data; },
-    e: value => String(value ?? ''),
+    e: value => String(value ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]),
     formatoFecha: value => value,
     hoy: () => '2026-12-28',
     mensaje: (texto, error) => mensajes.push({ texto, error }),
@@ -81,11 +97,13 @@ function crearEntorno() {
     .replace(/^import .*;\r?\n/gm, '');
   vm.runInNewContext(codigo, sandbox);
   return {
-    handlers, tabs, auth, perfil, mensajes, subidas, eliminadas, submit,
+    handlers, tabs, auth, perfil, mensajes, subidas, eliminadas, submit, elementos,
     get guardado() { return guardado; },
+    set guardado(value) { guardado = value; },
     get signup() { return signup; },
     get consultaAlumnos() { return consultaAlumnos; },
-    set fallarGuardado(value) { fallarGuardado = value; }
+    set fallarGuardado(value) { fallarGuardado = value; },
+    set fallarFoto(value) { fallarFoto = value; }
   };
 }
 
@@ -136,6 +154,9 @@ test('responsables requieren nombre y foto; guarda fotos privadas y limpia ante 
   assert.match(env.guardado.responsable_1_foto_ruta, /^user-1\//);
   assert.equal(env.guardado.responsable_2_nombre, null);
   assert.equal(env.consultaAlumnos, 1);
+  assert.equal(env.perfil.classList.contains('hidden'), true);
+  assert.equal(env.elementos['perfil-resumen'].classList.contains('hidden'), false);
+  assert.match(env.elementos['perfil-resumen-contenido'].innerHTML, /Responsable/);
   const anterior = env.guardado.responsable_1_foto_ruta;
   env.perfil.elements.foto.files = [];
   env.perfil.elements.responsable_1_foto.files = [];
@@ -144,4 +165,37 @@ test('responsables requieren nombre y foto; guarda fotos privadas y limpia ante 
   assert.equal(env.guardado.responsable_1_nombre, null);
   assert.equal(env.guardado.responsable_1_foto_ruta, null);
   assert.ok(env.eliminadas.includes(anterior));
+});
+
+test('perfil completo se muestra en lectura y permite editar y cancelar', async () => {
+  const env = crearEntorno();
+  env.guardado = { nombre: 'Ana <Prueba>', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
+    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp',
+    responsable_1_nombre: 'Carlos', responsable_1_foto_ruta: 'user-1/b.webp',
+    responsable_2_nombre: 'Rosa', responsable_2_foto_ruta: 'user-1/c.webp' };
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  const resumen = env.elementos['perfil-resumen-contenido'].innerHTML;
+  assert.match(resumen, /Ana &lt;Prueba&gt;/);
+  assert.match(resumen, /user-1\/a\.webp/);
+  assert.match(resumen, /Carlos/);
+  assert.match(resumen, /user-1\/b\.webp/);
+  assert.match(resumen, /Rosa/);
+  assert.match(resumen, /user-1\/c\.webp/);
+  assert.equal(env.perfil.classList.contains('hidden'), true);
+  env.handlers['perfil-editar:click']();
+  assert.equal(env.perfil.classList.contains('hidden'), false);
+  env.perfil.elements.nombre.value = 'Cambio sin guardar';
+  env.handlers['perfil-cancelar:click']();
+  assert.equal(env.perfil.classList.contains('hidden'), true);
+  assert.equal(env.perfil.elements.nombre.value, 'Ana <Prueba>');
+});
+
+test('indica si no puede cargar las fotos sin ocultar el perfil', async () => {
+  const env = crearEntorno();
+  env.guardado = { nombre: 'Ana', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
+    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp' };
+  env.fallarFoto = true;
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  assert.match(env.elementos['perfil-resumen-contenido'].innerHTML, /No se pudo cargar la foto/);
+  assert.equal(env.elementos['perfil-resumen'].classList.contains('hidden'), false);
 });

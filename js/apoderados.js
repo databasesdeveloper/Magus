@@ -100,10 +100,12 @@ async function mostrarSesion(session) {
   $('#auth').classList.add('hidden');
   $('#portal').classList.remove('hidden');
   if (!perfilCompleto()) {
+    cambiarVistaPerfil(true);
     $('#contenido').replaceChildren();
     mensaje('Completa tus datos y agrega tu foto para continuar.', true);
     return;
   }
+  await mostrarResumenPerfil();
   await mostrarAlumnos();
 }
 function perfilCompleto() {
@@ -124,6 +126,44 @@ function mostrarFormularioPerfil() {
     button.classList.toggle('hidden', !datosActuales?.[button.dataset.fotoPerfil]);
   });
 }
+function cambiarVistaPerfil(editando) {
+  $('#perfil-form').classList.toggle('hidden', !editando);
+  $('#perfil-resumen').classList.toggle('hidden', editando);
+  $('#perfil-cancelar').classList.toggle('hidden', !perfilCompleto());
+}
+async function mostrarResumenPerfil() {
+  const perfil = datosActuales;
+  const usuario = usuarioActual;
+  const fotos = [perfil.foto_ruta, perfil.responsable_1_foto_ruta, perfil.responsable_2_foto_ruta];
+  const resultados = await Promise.all(fotos.map(ruta => ruta
+    ? supabase.storage.from('fotos_apoderados').createSignedUrl(ruta, 60)
+    : Promise.resolve(null)));
+  if (perfil !== datosActuales || usuario !== usuarioActual) return;
+  const imagen = (indice, nombre) => {
+    const resultado = resultados[indice];
+    if (!resultado) return '';
+    if (resultado.error) {
+      console.error('No se pudo cargar la foto del perfil:', resultado.error);
+      return '<span class="guardian-photo-error">No se pudo cargar la foto.</span>';
+    }
+    return `<img class="guardian-photo" src="${e(resultado.data.signedUrl)}" alt="Foto de ${e(nombre)}">`;
+  };
+  const nombre = `${perfil.nombre} ${perfil.apellido}`;
+  const responsables = [1, 2].filter(numero => perfil[`responsable_${numero}_nombre`]).map(numero => {
+    const nombreResponsable = perfil[`responsable_${numero}_nombre`];
+    return `<div class="guardian-person">${imagen(numero, nombreResponsable)}<div><p class="muted text-sm">Responsable ${numero}</p><p class="font-bold">${e(nombreResponsable)}</p></div></div>`;
+  }).join('') || '<p class="muted">No hay responsables registrados.</p>';
+  $('#perfil-resumen-contenido').innerHTML = `<div class="guardian-summary"><section><h3>Apoderado</h3><div class="guardian-person">${imagen(0, nombre)}<p class="font-bold">${e(nombre)}</p></div><dl class="guardian-details"><div><dt>Correo electrónico</dt><dd>${e(usuario.email)}</dd></div><div><dt>Teléfono WhatsApp</dt><dd>${e(perfil.telefono)}</dd></div><div><dt>Fecha de nacimiento</dt><dd>${e(formatoFecha(perfil.fecha_nacimiento))}</dd></div><div><dt>RUT</dt><dd>${e(perfil.rut)}</dd></div><div><dt>Dirección particular</dt><dd>${e(perfil.direccion)}</dd></div></dl></section><section><h3>Responsables</h3><div class="guardian-responsibles">${responsables}</div></section></div>`;
+  cambiarVistaPerfil(false);
+}
+$('#perfil-editar').addEventListener('click', () => {
+  mostrarFormularioPerfil();
+  cambiarVistaPerfil(true);
+});
+$('#perfil-cancelar').addEventListener('click', () => {
+  mostrarFormularioPerfil();
+  cambiarVistaPerfil(false);
+});
 $('#perfil-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -163,16 +203,17 @@ $('#perfil-form').addEventListener('submit', async event => {
     const anteriores = fotos.map(foto => datosActuales?.[foto.campo]).filter(path => path && !Object.values(values).includes(path));
     datosActuales = values;
     mostrarFormularioPerfil();
+    await mostrarResumenPerfil();
+    let advertencia = '';
     if (anteriores.length) {
       const result = await supabase.storage.from('fotos_apoderados').remove(anteriores);
       if (result.error) {
         console.error(result.error);
-        mensaje('Los datos se guardaron, pero no se pudieron eliminar fotos anteriores. Contacta a la administración.', true);
-        return;
+        advertencia = 'Los datos se guardaron, pero no se pudieron eliminar fotos anteriores. Contacta a la administración.';
       }
     }
     await mostrarAlumnos();
-    mensaje('Tus datos se guardaron correctamente.');
+    mensaje(advertencia || 'Tus datos se guardaron correctamente.', Boolean(advertencia));
   } catch (error) {
     if (subidas.length && !guardado) {
       try {
