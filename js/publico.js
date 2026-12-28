@@ -16,8 +16,8 @@ async function cargar() {
     const aviso = $('#aviso');
     const imagen = avisos.data.imagen_ruta ? supabase.storage.from('galeria').getPublicUrl(avisos.data.imagen_ruta).data.publicUrl : '';
     const clase = avisos.data.urgencia === 'importante' ? 'quick-notice-important' : 'quick-notice-info';
-    aviso.className = `quick-notice ${clase}`;
-    aviso.innerHTML = `${imagen ? `<img class="quick-notice-image" src="${e(imagen)}" alt="">` : ''}${avisos.data.texto ? `<p class="quick-notice-text">${e(avisos.data.texto)}</p>` : ''}`;
+    aviso.className = `quick-notice card overflow-hidden ${clase}`;
+    aviso.innerHTML = `${imagen ? `<img class="quick-notice-image" src="${e(imagen)}" alt="">` : ''}<div class="quick-notice-copy"><span class="tag">${avisos.data.urgencia === 'importante' ? 'Aviso importante' : 'Aviso de la escuela'}</span>${avisos.data.texto ? `<p class="quick-notice-text">${e(avisos.data.texto)}</p>` : ''}</div>`;
   }
   if (publicaciones.error) {
     console.error('No se pudieron cargar las novedades:', publicaciones.error);
