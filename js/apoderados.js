@@ -1,0 +1,84 @@
+import { supabase, exigirConfiguracion } from './supabaseClient.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, mensaje, errorMensaje } from './utils/common.js';
+
+let modo = 'ingresar';
+document.querySelectorAll('[data-auth-tab]').forEach(button => button.addEventListener('click', () => {
+  modo = button.dataset.authTab;
+  document.querySelectorAll('[data-auth-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
+  $('#auth-submit').textContent = modo === 'ingresar' ? 'Ingresar' : 'Crear cuenta';
+  $('#registro-info').classList.toggle('hidden', modo !== 'registro');
+  $('#auth-form').elements.password.autocomplete = modo === 'registro' ? 'new-password' : 'current-password';
+}));
+$('#auth-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('#auth-submit');
+  button.disabled = true;
+  try {
+    const client = exigirConfiguracion();
+    const { email, password } = datos(event.currentTarget);
+    if (modo === 'registro') {
+      const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/apoderados` } });
+      if (error) throw error;
+      if (data.session) await mostrarSesion(data.session);
+      mensaje('Si el registro fue aceptado, revisa tu correo para confirmar la cuenta. Luego solicita a la escuela la vinculación.');
+    } else {
+      const { data, error } = await client.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      await mostrarSesion(data.session);
+    }
+    event.target.reset();
+  } catch (error) { errorMensaje(error); }
+  finally { button.disabled = false; }
+});
+$('#logout').addEventListener('click', async () => {
+  try {
+    comprobar(await exigirConfiguracion().auth.signOut());
+    $('#portal').classList.add('hidden');
+    $('#auth').classList.remove('hidden');
+    $('#contenido').replaceChildren();
+    mensaje('Sesión cerrada.');
+  } catch (error) { errorMensaje(error); }
+});
+async function mostrarSesion(session) {
+  if (!session) return;
+  const perfil = comprobar(await supabase.from('perfiles_usuarios').select('rol').eq('id', session.user.id).single());
+  if (perfil.rol !== 'apoderado') throw new Error('Esta cuenta no es de apoderado. Usa el acceso de funcionarios.');
+  const alumnos = comprobar(await supabase.from('alumnos').select('id,nombre,nivel').order('nombre'));
+  $('#usuario').textContent = session.user.email;
+  $('#auth').classList.add('hidden');
+  $('#portal').classList.remove('hidden');
+  if (!alumnos.length) {
+    $('#contenido').innerHTML = '<div class="card panel"><h2 class="font-black text-xl">Tu cuenta aún no está vinculada</h2><p class="muted mt-3">Comunícate con la escuela para verificar tu identidad y solicitar la vinculación de tus niños.</p><a class="btn btn-primary mt-5" href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">Contactar a la escuela</a></div>';
+    return;
+  }
+  const [evaluaciones, informes] = await Promise.all([
+    supabase.from('evaluaciones').select('*').order('actualizado_en', { ascending: false }),
+    supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false })
+  ]);
+  const evals = comprobar(evaluaciones);
+  const reports = comprobar(informes);
+  $('#contenido').innerHTML = alumnos.map(alumno => {
+    const ev = evals.filter(item => item.alumno_id === alumno.id);
+    const inf = reports.filter(item => item.alumno_id === alumno.id);
+    return `<section class="card panel mb-5"><h2 class="text-2xl font-black">${e(alumno.nombre)}</h2><p class="muted">${e(alumno.nivel)}</p><h3 class="font-black text-lg mt-6">Evaluaciones</h3>${ev.length ? ev.map(item => `<article class="record"><h4 class="font-bold">${e(item.periodo)}</h4><p>Comunicación Integral: ${e(item.comunicacion)}\nDesarrollo Personal y Social: ${e(item.desarrollo)}\nInteracción y Comprensión del Entorno: ${e(item.entorno)}\nObservaciones: ${e(item.observaciones || 'Sin observaciones.')}</p></article>`).join('') : '<p class="muted mt-2">No hay evaluaciones registradas.</p>'}<h3 class="font-black text-lg mt-6">Informes fonoaudiológicos</h3>${inf.length ? inf.map(item => `<article class="record"><h4 class="font-bold">${e(item.tipo)} · ${e(formatoFecha(item.fecha))}</h4><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}\n<strong>Fonológico:</strong> ${e(item.fonologico)}\n<strong>Morfosintáctico:</strong> ${e(item.morfosintactico)}\n<strong>Léxico-semántico:</strong> ${e(item.lexico_semantico)}\n<strong>Pragmático:</strong> ${e(item.pragmatico)}\n<strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>${item.archivo_ruta ? `<button class="btn btn-light btn-small mt-3" data-archivo="${e(item.archivo_ruta)}">Abrir archivo adjunto</button>` : ''}</article>`).join('') : '<p class="muted mt-2">No hay informes registrados.</p>'}</section>`;
+  }).join('');
+}
+$('#contenido').addEventListener('click', async event => {
+  const button = event.target.closest('[data-archivo]');
+  if (!button) return;
+  try {
+    // Abrir inmediatamente conserva la interacción necesaria para evitar bloqueos de ventanas.
+    const ventana = window.open('', '_blank');
+    if (!ventana) throw new Error('Permite ventanas emergentes para abrir el documento.');
+    ventana.opener = null;
+    try {
+      const result = comprobar(await supabase.storage.from('documentos_privados').createSignedUrl(button.dataset.archivo, 60));
+      ventana.location.href = result.signedUrl;
+    } catch (error) { ventana.close(); throw error; }
+  } catch (error) { errorMensaje(error); }
+});
+if (supabase) supabase.auth.getSession().then(({ data, error }) => {
+  if (error) throw error;
+  if (data.session) return mostrarSesion(data.session);
+}).catch(errorMensaje);
+else mensaje('El portal aún no está configurado. Contacta a la escuela.', true);

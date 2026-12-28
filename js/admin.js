@@ -1,0 +1,239 @@
+import { supabase, exigirConfiguracion } from './supabaseClient.js';
+import { comprimirImagen } from './utils/imageCompressor.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
+
+let rol = '';
+const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [] };
+const puede = (...roles) => roles.includes(rol);
+const nombreAlumno = id => estado.alumnos.find(item => item.id === id)?.nombre || 'Alumno no disponible';
+const nombreApoderado = id => estado.perfiles.find(item => item.id === id)?.correo || 'Cuenta no disponible';
+const botones = (tipo, id, extra = '') => `<div class="record-actions"><button class="btn btn-light btn-small" data-accion="editar" data-tipo="${tipo}" data-id="${e(id)}">Editar</button>${extra}<button class="btn btn-danger btn-small" data-accion="eliminar" data-tipo="${tipo}" data-id="${e(id)}">Eliminar</button></div>`;
+
+$('#login-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  try {
+    const result = await exigirConfiguracion().auth.signInWithPassword(datos(event.currentTarget));
+    if (result.error) throw result.error;
+    await iniciar(result.data.session);
+    event.target.reset();
+  } catch (error) { errorMensaje(error); }
+  finally { button.disabled = false; }
+});
+$('#logout').addEventListener('click', async () => {
+  try {
+    comprobar(await supabase.auth.signOut());
+    location.href = '/admin';
+  } catch (error) { errorMensaje(error); }
+});
+document.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('[data-tab]').forEach(item => item.classList.toggle('active', item === button));
+  document.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('hidden', panel.dataset.panel !== button.dataset.tab));
+}));
+document.querySelectorAll('[data-reset]').forEach(button => button.addEventListener('click', () => resetFormulario(button.dataset.reset)));
+function resetFormulario(id) {
+  const form = $(`#${id}`);
+  form.reset();
+  if (form.elements.id) form.elements.id.value = '';
+  if (form.elements.fecha) form.elements.fecha.value = hoy();
+}
+async function iniciar(session) {
+  if (!session) return;
+  const perfil = comprobar(await supabase.from('perfiles_usuarios').select('rol').eq('id', session.user.id).single());
+  if (!['admin', 'educadora', 'fonoaudiologa'].includes(perfil.rol)) throw new Error('Esta cuenta no tiene acceso de funcionario. Usa el portal de apoderados.');
+  rol = perfil.rol;
+  $('#usuario').textContent = `${session.user.email} · ${rol}`;
+  document.querySelectorAll('[data-roles]').forEach(item => item.classList.toggle('hidden', !item.dataset.roles.split(',').includes(rol)));
+  $('#auth').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  resetFormulario('publicacion-form');
+  resetFormulario('informe-form');
+  await cargar();
+}
+async function cargar() {
+  const trabajos = [
+    supabase.from('publicaciones').select('*').order('fecha', { ascending: false }),
+    supabase.from('avisos').select('*').eq('id', 1).single(),
+    supabase.from('alumnos').select('*').order('nombre')
+  ];
+  if (puede('admin', 'educadora')) trabajos.push(supabase.from('evaluaciones').select('*').order('actualizado_en', { ascending: false }));
+  if (puede('admin', 'fonoaudiologa')) trabajos.push(supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false }));
+  if (rol === 'admin') {
+    trabajos.push(supabase.from('perfiles_usuarios').select('id,correo').eq('rol', 'apoderado').order('correo'));
+    trabajos.push(supabase.from('apoderados_alumnos').select('*'));
+  }
+  const resultados = await Promise.all(trabajos);
+  let i = 0;
+  estado.publicaciones = comprobar(resultados[i++]);
+  const aviso = comprobar(resultados[i++]);
+  estado.alumnos = comprobar(resultados[i++]);
+  if (puede('admin', 'educadora')) estado.evaluaciones = comprobar(resultados[i++]);
+  if (puede('admin', 'fonoaudiologa')) estado.informes = comprobar(resultados[i++]);
+  if (rol === 'admin') {
+    estado.perfiles = comprobar(resultados[i++]);
+    estado.vinculos = comprobar(resultados[i++]);
+  }
+  const form = $('#aviso-form');
+  form.elements.activo.checked = aviso.activo;
+  form.elements.texto.value = aviso.texto;
+  form.elements.urgencia.value = aviso.urgencia;
+  renderizar();
+}
+function opciones(select, items, label) {
+  const anterior = select.value;
+  select.innerHTML = `<option value="">Selecciona ${label}</option>` + items.map(item => `<option value="${e(item.id)}">${e(item.nombre || item.correo)}</option>`).join('');
+  if (items.some(item => item.id === anterior)) select.value = anterior;
+}
+function renderizar() {
+  document.querySelectorAll('.alumno-select').forEach(select => opciones(select, estado.alumnos, 'un alumno'));
+  if (rol === 'admin') opciones($('#apoderado-select'), estado.perfiles, 'un apoderado');
+  $('#publicaciones-lista').innerHTML = estado.publicaciones.length ? estado.publicaciones.map(p => `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)}</p>${botones('publicaciones', p.id)}</article>`).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
+  if (puede('admin', 'educadora')) {
+    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(a.rut)} · ${e(a.nivel)} · Autorización de imagen: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p>${botones('alumnos', a.id)}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
+    $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="evaluaciones" data-id="${e(v.id)}">Imprimir / PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
+  }
+  if (puede('admin', 'fonoaudiologa')) {
+    $('#informes-lista').innerHTML = estado.informes.length ? estado.informes.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.tipo)}</h4><p class="muted text-sm">${e(formatoFecha(v.fecha))}</p>${botones('informes', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="informes" data-id="${e(v.id)}">Imprimir / PDF</button>${v.archivo_ruta ? `<button class="btn btn-light btn-small" data-accion="archivo" data-id="${e(v.id)}">Abrir adjunto</button>` : ''}`)}</article>`).join('') : '<p class="muted mt-3">No hay informes.</p>';
+  }
+  if (rol === 'admin') $('#vinculos-lista').innerHTML = estado.vinculos.length ? estado.vinculos.map(v => `<article class="record"><p>${e(nombreApoderado(v.apoderado_id))} · ${e(nombreAlumno(v.alumno_id))}</p><button class="btn btn-danger btn-small mt-2" data-accion="desvincular" data-apoderado="${e(v.apoderado_id)}" data-alumno="${e(v.alumno_id)}">Desvincular</button></article>`).join('') : '<p class="muted mt-3">No hay vínculos.</p>';
+}
+function formulario(id, campos) {
+  const form = $(`#${id}`);
+  Object.entries(campos).forEach(([key, value]) => {
+    const element = form.elements[key];
+    if (!element || element.type === 'file') return;
+    if (element.type === 'checkbox') element.checked = Boolean(value);
+    else element.value = value ?? '';
+  });
+  form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function guardar(tabla, values, id) {
+  const query = id ? supabase.from(tabla).update(values).eq('id', id) : supabase.from(tabla).insert(values);
+  comprobar(await query.select().single());
+}
+async function subir(bucket, blob, extension, contentType) {
+  const path = `${crypto.randomUUID()}.${extension}`;
+  comprobar(await supabase.storage.from(bucket).upload(path, blob, { contentType, upsert: false }));
+  return path;
+}
+async function limpiarSubida(bucket, path, original) {
+  if (path) {
+    const result = await supabase.storage.from(bucket).remove([path]);
+    if (result.error) {
+      console.error('No se pudo limpiar el archivo subido:', result.error);
+      throw new Error(`${original.message || 'No se pudo guardar.'} Además, quedó un archivo sin asociar en Storage; avisa al administrador.`);
+    }
+  }
+  throw original;
+}
+function manejarFormulario(selector, accion) {
+  $(selector).addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button[type="submit"], button:not([type])');
+    button.disabled = true;
+    try { await accion(form); await cargar(); mensaje('Cambios guardados correctamente.'); }
+    catch (error) { errorMensaje(error); }
+    finally { button.disabled = false; }
+  });
+}
+manejarFormulario('#publicacion-form', async form => {
+  const { id, titulo, descripcion, categoria, fecha } = datos(form);
+  const file = form.elements.imagen.files[0];
+  const values = { titulo, descripcion, categoria, fecha };
+  let path;
+  if (file) {
+    path = await subir('galeria', await comprimirImagen(file), 'webp', 'image/webp');
+    values.imagen_ruta = path;
+  }
+  try { await guardar('publicaciones', values, id); }
+  catch (error) { await limpiarSubida('galeria', path, error); }
+  resetFormulario('publicacion-form');
+});
+manejarFormulario('#aviso-form', async form => {
+  const values = { texto: form.elements.texto.value.trim(), urgencia: form.elements.urgencia.value, activo: form.elements.activo.checked };
+  if (values.activo && !values.texto) throw new Error('Escribe un texto antes de activar el aviso.');
+  await guardar('avisos', values, 1);
+});
+manejarFormulario('#alumno-form', async form => {
+  const { id, nombre, rut, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto } = datos(form);
+  await guardar('alumnos', { nombre, rut: rut.trim(), fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked }, id);
+  resetFormulario('alumno-form');
+});
+manejarFormulario('#evaluacion-form', async form => {
+  const values = datos(form);
+  values.actualizado_en = new Date().toISOString();
+  comprobar(await supabase.from('evaluaciones').upsert(values, { onConflict: 'alumno_id,periodo' }).select().single());
+});
+manejarFormulario('#informe-form', async form => {
+  const { id, alumno_id, fecha, tipo, diagnostico, fonologico, morfosintactico, lexico_semantico, pragmatico, sugerencias } = datos(form);
+  if (id && estado.informes.find(item => item.id === id)?.alumno_id !== alumno_id) {
+    throw new Error('No se puede cambiar el alumno de un informe existente. Crea un informe nuevo.');
+  }
+  const values = { alumno_id, fecha, tipo, diagnostico, fonologico, morfosintactico, lexico_semantico, pragmatico, sugerencias };
+  const file = form.elements.archivo.files[0];
+  let path;
+  if (file) {
+    const extensiones = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+    if (!extensiones[file.type] || file.size > 10 * 1024 * 1024) throw new Error('Adjunta un PDF o imagen JPEG, PNG o WebP de hasta 10 MB.');
+    path = await subir('documentos_privados', file, extensiones[file.type], file.type);
+    values.archivo_ruta = path;
+  }
+  try { await guardar('informes_fonoaudiologia', values, id); }
+  catch (error) { await limpiarSubida('documentos_privados', path, error); }
+  resetFormulario('informe-form');
+});
+manejarFormulario('#vinculo-form', async form => {
+  comprobar(await supabase.from('apoderados_alumnos').insert(datos(form)));
+  form.reset();
+});
+function cargarEvaluacionExistente() {
+  const form = $('#evaluacion-form');
+  const item = estado.evaluaciones.find(v => v.alumno_id === form.elements.alumno_id.value && v.periodo === form.elements.periodo.value);
+  for (const key of ['comunicacion', 'desarrollo', 'entorno']) form.elements[key].value = item?.[key] || '';
+  form.elements.observaciones.value = item?.observaciones || '';
+}
+$('#evaluacion-form').elements.alumno_id.addEventListener('change', cargarEvaluacionExistente);
+$('#evaluacion-form').elements.periodo.addEventListener('change', cargarEvaluacionExistente);
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-accion]');
+  if (!button) return;
+  const { accion, tipo, id } = button.dataset;
+  try {
+    if (accion === 'desvincular') {
+      if (!confirm('¿Desvincular esta cuenta del alumno?')) return;
+      comprobar(await supabase.from('apoderados_alumnos').delete().eq('apoderado_id', button.dataset.apoderado).eq('alumno_id', button.dataset.alumno));
+      await cargar(); mensaje('Cuenta desvinculada.'); return;
+    }
+    const item = estado[tipo || 'informes']?.find(v => v.id === id);
+    if (!item) throw new Error('El registro ya no está disponible. Actualiza la página.');
+    if (accion === 'editar') {
+      const forms = { publicaciones: 'publicacion-form', alumnos: 'alumno-form', evaluaciones: 'evaluacion-form', informes: 'informe-form' };
+      formulario(forms[tipo], item);
+    } else if (accion === 'eliminar') {
+      const advertencia = tipo === 'alumnos' ? ' Se eliminarán también sus evaluaciones, informes y vínculos; los archivos de Storage deben revisarse por separado.' : ' Los archivos asociados no se eliminan automáticamente de Storage.';
+      if (!confirm(`¿Eliminar este registro?${advertencia}`)) return;
+      const tablas = { publicaciones: 'publicaciones', alumnos: 'alumnos', evaluaciones: 'evaluaciones', informes: 'informes_fonoaudiologia' };
+      comprobar(await supabase.from(tablas[tipo]).delete().eq('id', id).select().single());
+      await cargar(); mensaje('Registro eliminado.');
+    } else if (accion === 'imprimir') {
+      if (tipo === 'evaluaciones') imprimir('Resumen de evaluaciones', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Periodo:</strong> ${e(item.periodo)}</p><p><strong>Comunicación Integral:</strong> ${e(item.comunicacion)}\n<strong>Desarrollo Personal y Social:</strong> ${e(item.desarrollo)}\n<strong>Interacción y Comprensión del Entorno:</strong> ${e(item.entorno)}</p><p><strong>Observaciones:</strong> ${e(item.observaciones)}</p>`);
+      else imprimir('Informe fonoaudiológico', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Fecha:</strong> ${e(formatoFecha(item.fecha))}\n<strong>Tipo:</strong> ${e(item.tipo)}</p><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}</p><p><strong>Área fonológica:</strong> ${e(item.fonologico)}\n<strong>Área morfosintáctica:</strong> ${e(item.morfosintactico)}\n<strong>Área léxico-semántica:</strong> ${e(item.lexico_semantico)}\n<strong>Área pragmática:</strong> ${e(item.pragmatico)}</p><p><strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>`);
+    } else if (accion === 'archivo') {
+      const ventana = window.open('', '_blank');
+      if (!ventana) throw new Error('Permite ventanas emergentes para abrir el documento.');
+      ventana.opener = null;
+      try {
+        const data = comprobar(await supabase.storage.from('documentos_privados').createSignedUrl(item.archivo_ruta, 60));
+        ventana.location.href = data.signedUrl;
+      } catch (error) { ventana.close(); throw error; }
+    }
+  } catch (error) { errorMensaje(error); }
+});
+if (supabase) supabase.auth.getSession().then(({ data, error }) => {
+  if (error) throw error;
+  if (data.session) return iniciar(data.session);
+}).catch(errorMensaje);
+else mensaje('Configura Supabase en js/config.js antes de ingresar.', true);

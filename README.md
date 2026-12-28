@@ -1,0 +1,62 @@
+# Escuela de Lenguaje Magus
+
+Aplicación estática para Vercel con Supabase Auth, Postgres y Storage.
+
+## Estructura
+
+```text
+magus/
+├── schema.sql
+├── index.html
+├── admin.html
+├── apoderados.html
+├── vercel.json
+├── assets/logo-magus.png
+├── css/styles.css
+└── js/
+    ├── config.js
+    ├── supabaseClient.js
+    ├── publico.js
+    ├── admin.js
+    ├── apoderados.js
+    └── utils/
+        ├── common.js
+        └── imageCompressor.js
+```
+
+## Configuración
+
+1. Crea un proyecto Supabase nuevo y ejecuta `schema.sql` completo en el SQL Editor. El script está pensado para una instalación inicial, no para volver a ejecutarse sobre tablas existentes.
+2. En `js/config.js`, reemplaza `SUPABASE_URL` y `SUPABASE_ANON_KEY` por la URL del proyecto y su clave pública anon/publishable. Estas credenciales son visibles en el navegador; **nunca** uses la clave `service_role` ni una clave secreta en el cliente.
+3. En Authentication > Providers > Email, habilita el registro por correo y contraseña y la confirmación de correo. Configura el envío de correos de producción, límites y protección contra abusos adecuados. En Authentication > URL Configuration, establece la URL pública y añade `https://TU-DOMINIO/apoderados` a las URLs de redirección permitidas; añade también tu URL local si harás pruebas.
+4. Crea el primer usuario con correo y contraseña en Supabase Authentication > Users. En el SQL Editor ejecuta la siguiente consulta sustituyendo el correo por el de esa cuenta:
+
+   ```sql
+   update public.perfiles_usuarios
+   set rol = 'admin'
+   where id = (select id from auth.users where email = 'admin@ejemplo.cl');
+   ```
+
+   Comprueba que se haya actualizado una fila. Para otros funcionarios, crea sus usuarios y cambia el rol en SQL a `educadora` o `fonoaudiologa`. Los usuarios nuevos se crean como `apoderado` por defecto; no existe una opción de autoasignación de roles.
+5. Publica el contenido de esta carpeta en Vercel como sitio estático, sin comando de compilación y con la raíz del proyecto apuntando a esta carpeta. `vercel.json` habilita las rutas `/admin` y `/apoderados`. Para pruebas locales usa un servidor HTTP estático con fallback equivalente para esas rutas; abrir los archivos con `file://` no funciona.
+
+## Acceso de apoderados
+
+El apoderado crea su propia cuenta en `/apoderados` y confirma el correo. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos y un alumno a varios apoderados; el administrador puede revocar cada vínculo.
+
+La administración y las educadoras gestionan alumnos y evaluaciones. La administración y la fonoaudióloga gestionan informes y archivos privados; las educadoras no pueden leerlos. La fonoaudióloga puede consultar la nómina, pero no las evaluaciones. El personal puede gestionar publicaciones y avisos. Los apoderados solo leen los datos asociados a sus vínculos. La seguridad se aplica mediante RLS, no solo ocultando botones.
+Un informe existente no se puede trasladar a otro alumno: crea uno nuevo si corresponde.
+
+## Operación y privacidad
+
+- Antes de publicar fotos, el personal debe comprobar la autorización de imagen de **todas** las personas que aparezcan. La aplicación registra la autorización, pero no reconoce personas ni impide automáticamente publicar imágenes sin consentimiento.
+- El horario no fue proporcionado: se muestra una indicación para consultarlo, en vez de inventarlo.
+- Las imágenes públicas se convierten en el navegador a WebP con calidad 0,75 y ancho máximo de 1280 px. La galería es pública. Los respaldos de informes se guardan en un bucket privado y se abren mediante enlaces firmados de 60 segundos.
+- Al reemplazar o borrar una publicación, informe o alumno, los archivos antiguos **no se eliminan automáticamente**. Un administrador debe revisar y borrar los objetos huérfanos desde Storage conforme a las políticas de retención de la escuela. No borres archivos que aún estén vinculados. También deben contemplarse las copias de seguridad y las políticas de eliminación de Supabase.
+- Verifica que las configuraciones de correo, respaldo, retención, consentimiento, acceso institucional y cumplimiento de privacidad aplicables estén listas antes de cargar datos reales, especialmente datos de salud de menores. Usa cuentas separadas, contraseñas seguras y medidas adicionales de acceso en el proveedor. No uses datos reales en pruebas.
+- El botón **Imprimir / PDF** abre el diálogo del navegador; selecciona «Guardar como PDF». La escuela y los apoderados deben proteger las copias descargadas.
+- Tailwind, Supabase JS y fuentes se cargan desde CDN; el sitio requiere conexión a esos servicios. El mapa usa Google Maps. El Play CDN de Tailwind advierte que está pensado para desarrollo; para una publicación de producción se recomienda reemplazarlo por CSS compilado y fijar las versiones de las dependencias externas.
+
+## Pruebas recomendadas antes del despliegue
+
+Con datos ficticios, prueba inicio y cierre de sesión de cada rol, confirmación de correo, asignación y revocación de vínculos, creación y edición de contenido, compresión de imagen, acceso a archivos y la impresión. Intenta acceder directamente con dos apoderados distintos a registros y archivos del otro y comprueba que RLS lo deniegue. Comprueba también que una educadora no pueda consultar informes ni una fonoaudióloga evaluaciones. Verifica estas pruebas nuevamente tras cualquier cambio de políticas.
