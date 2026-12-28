@@ -10,7 +10,8 @@ magus/
 ├── migrations/
 │   ├── 20261228_galeria_multiple_y_aviso_banner.sql
 │   ├── 20261228_fotos_privadas_alumnos.sql
-│   └── 20261228_datos_apoderados.sql
+│   ├── 20261228_datos_apoderados.sql
+│   └── 20261228_consentimientos_apoderados.sql
 ├── index.html
 ├── admin.html
 ├── apoderados.html
@@ -47,10 +48,13 @@ magus/
 Si ya ejecutaste la versión anterior de `schema.sql`, **no la vuelvas a ejecutar**. Ejecuta una sola vez `migrations/20261228_galeria_multiple_y_aviso_banner.sql` en el SQL Editor. Añade soporte para varias fotos por publicación y una imagen para el aviso principal, y conserva las fotos existentes.
 Para habilitar fotos privadas por alumno, ejecuta también `migrations/20261228_fotos_privadas_alumnos.sql`. Si todavía no aplicaste la migración anterior, ejecuta primero la de galería y avisos. Las fotos de alumnos quedan en un bucket privado; solo el personal puede gestionarlas y solo los apoderados vinculados pueden leerlas.
 Para habilitar los datos y fotos de apoderados, ejecuta una vez `migrations/20261228_datos_apoderados.sql`. No la ejecutes si instalaste el `schema.sql` actualizado desde cero. Aplícala inmediatamente antes de publicar la versión del portal que depende de ella: desde ese momento las cuentas existentes no podrán consultar información de alumnos hasta completar su perfil.
+Para habilitar los consentimientos, ejecuta una vez `migrations/20261228_consentimientos_apoderados.sql` después de la migración de datos de apoderados y antes de publicar el portal correspondiente. La migración se cancela sin cambios si un alumno tiene varios apoderados: revisa los vínculos y resuélvelos manualmente antes de volver a ejecutarla. No la ejecutes si instalaste el `schema.sql` actualizado desde cero.
 
 ## Acceso de apoderados
 
-El apoderado crea su propia cuenta en `/apoderados`, proporcionando nombre, apellido, teléfono, fecha de nacimiento, RUT y dirección, y confirma el correo. Al ingresar debe agregar una foto; las cuentas existentes también deben completar los datos pendientes. Puede añadir hasta dos responsables para su cuenta, cada uno con nombre y foto. Al guardar, los datos se muestran sobre los alumnos y pueden modificarse con **Editar mis datos**. Estos responsables no reciben cuentas ni acceso automático. Los datos y las fotos son privados, visibles solo para el apoderado y administración. Los datos iniciales también se guardan en los metadatos de Supabase Auth; considera ambas ubicaciones al definir eliminación y retención. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos y un alumno a varios apoderados; el administrador puede revocar cada vínculo.
+El apoderado crea su propia cuenta en `/apoderados`, proporcionando nombre, apellido, teléfono, fecha de nacimiento, RUT y dirección, y confirma el correo. Al ingresar debe agregar una foto; las cuentas existentes también deben completar los datos pendientes. Puede añadir hasta dos responsables para su cuenta, cada uno con nombre y foto. Al guardar, los datos se muestran sobre los alumnos y pueden modificarse con **Editar mis datos**. Estos responsables no reciben cuentas ni acceso automático. Los datos y las fotos son privados, visibles solo para el apoderado y administración. Los datos iniciales también se guardan en los metadatos de Supabase Auth; considera ambas ubicaciones al definir eliminación y retención. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos, pero cada alumno puede tener solo un apoderado; el administrador puede revocar cada vínculo.
+
+El apoderado registra por separado los permisos de cada alumno vinculado para galería pública, logros y redes sociales. Hasta que los registre, aparecen como **Pendiente** y no deben considerarse autorizados. El indicador antiguo gestionado por funcionarios se conserva como antecedente en la base de datos, pero no se interpreta como consentimiento del apoderado. Al desvincular una cuenta se elimina su decisión vigente para ese alumno; el nuevo apoderado deberá registrar otra. Los cambios de perfil y consentimiento generan notificaciones para administración. La aplicación no reconoce a las personas en las imágenes ni impide automáticamente publicar contenido sin permiso: el personal debe comprobar los consentimientos vigentes antes de cada publicación.
 
 Los campos de RUT se formatean automáticamente con puntos y guion. Los identificadores antiguos que no tienen formato de RUT se conservan; al editar un alumno se debe ingresar un RUT. El formato no verifica el dígito verificador.
 

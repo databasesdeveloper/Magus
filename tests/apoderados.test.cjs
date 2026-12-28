@@ -5,8 +5,16 @@ const { join } = require('node:path');
 const vm = require('node:vm');
 const comunes = vm.runInNewContext(
   readFileSync(join(__dirname, '..', 'js', 'utils', 'common.js'), 'utf8').replace(/\bexport /g, '') +
-  '\n({ formatoRut, actualizarCampoRut })'
+  '\n({ formatoRut, actualizarCampoRut, escapeHTML, formatoFecha })'
 );
+const helpers = archivo => readFileSync(join(__dirname, '..', 'js', 'utils', archivo), 'utf8')
+  .replace(/^import .*;\r?\n/gm, '').replace(/\bexport /g, '');
+const perfilHelpers = vm.runInNewContext(helpers('perfilApoderado.js') + '\n({ cargarFotosApoderado, resumenApoderado })', {
+  e: comunes.escapeHTML, formatoFecha: comunes.formatoFecha, formatoRut: comunes.formatoRut, console
+});
+const consentimientoHelpers = vm.runInNewContext(helpers('consentimientos.js') + '\n({ permisos, resumenConsentimientos })', {
+  e: comunes.escapeHTML
+});
 
 function crearEntorno() {
   const handlers = {};
@@ -18,6 +26,8 @@ function crearEntorno() {
   let consultaAlumnos = 0;
   let fallarGuardado = false;
   let fallarFoto = false;
+  let alumnos = [];
+  let decisiones = [];
   const elemento = id => ({
     id, dataset: {}, disabled: false, textContent: '', innerHTML: '',
     classList: {
@@ -61,8 +71,13 @@ function crearEntorno() {
         eq() { return this; },
         single: async () => ({ data: { rol: 'apoderado' } }),
         maybeSingle: async () => ({ data: guardado }),
-        order: async () => { if (tabla === 'alumnos') consultaAlumnos++; return { data: [] }; },
+        order: async () => {
+          if (tabla === 'alumnos') { consultaAlumnos++; return { data: alumnos }; }
+          return { data: [] };
+        },
+        then: (resolve, reject) => Promise.resolve({ data: tabla === 'consentimientos_alumnos' ? decisiones : [] }).then(resolve, reject),
         upsert: async values => {
+          if (tabla === 'consentimientos_alumnos') { decisiones = [{ ...values }]; return { data: null }; }
           if (fallarGuardado) return { error: new Error('Error de prueba') };
           guardado = { ...values };
           return { data: null };
@@ -97,6 +112,8 @@ function crearEntorno() {
     formatoRut: comunes.formatoRut,
     actualizarCampoRut: comunes.actualizarCampoRut,
     inicializarCamposRut: () => {},
+    ...perfilHelpers,
+    ...consentimientoHelpers,
     hoy: () => '2026-12-28',
     mensaje: (texto, error) => mensajes.push({ texto, error }),
     errorMensaje: error => mensajes.push({ texto: error.message, error: true }),
@@ -111,6 +128,8 @@ function crearEntorno() {
     set guardado(value) { guardado = value; },
     get signup() { return signup; },
     get consultaAlumnos() { return consultaAlumnos; },
+    get decisiones() { return decisiones; },
+    set alumnos(value) { alumnos = value; },
     set fallarGuardado(value) { fallarGuardado = value; },
     set fallarFoto(value) { fallarFoto = value; }
   };
@@ -210,4 +229,26 @@ test('indica si no puede cargar las fotos sin ocultar el perfil', async () => {
   await env.handlers['auth-form:submit'](evento(env.auth));
   assert.match(env.elementos['perfil-resumen-contenido'].innerHTML, /No se pudo cargar la foto/);
   assert.equal(env.elementos['perfil-resumen'].classList.contains('hidden'), false);
+});
+
+test('consentimientos pendientes se guardan por alumno con las tres decisiones', async () => {
+  const env = crearEntorno();
+  env.guardado = { nombre: 'Ana', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
+    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp' };
+  env.alumnos = [{ id: 'alumno-1', nombre: 'Alumno', nivel: 'Kínder', foto_ruta: null }];
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  assert.match(env.elementos.contenido.innerHTML, /Pendiente/);
+  const form = {
+    matches: () => true,
+    dataset: { alumnoId: 'alumno-1' },
+    elements: { galeria: { checked: true }, logros: { checked: false }, redes_sociales: { checked: true } },
+    querySelector: () => ({ disabled: false })
+  };
+  await env.handlers['contenido:submit']({ target: form, preventDefault() {} });
+  assert.equal(env.decisiones[0].alumno_id, 'alumno-1');
+  assert.equal(env.decisiones[0].apoderado_id, 'user-1');
+  assert.equal(env.decisiones[0].galeria, true);
+  assert.equal(env.decisiones[0].logros, false);
+  assert.match(env.elementos.contenido.innerHTML, /No autorizado/);
+  assert.doesNotMatch(env.elementos.contenido.innerHTML, />Pendiente</);
 });

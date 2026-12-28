@@ -1,6 +1,8 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { comprimirImagen } from './utils/imageCompressor.js';
 import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje } from './utils/common.js';
+import { cargarFotosApoderado, resumenApoderado } from './utils/perfilApoderado.js';
+import { permisos, resumenConsentimientos } from './utils/consentimientos.js';
 
 let modo = 'ingresar';
 let reenvioDisponible = false;
@@ -137,26 +139,9 @@ function cambiarVistaPerfil(editando) {
 async function mostrarResumenPerfil() {
   const perfil = datosActuales;
   const usuario = usuarioActual;
-  const fotos = [perfil.foto_ruta, perfil.responsable_1_foto_ruta, perfil.responsable_2_foto_ruta];
-  const resultados = await Promise.all(fotos.map(ruta => ruta
-    ? supabase.storage.from('fotos_apoderados').createSignedUrl(ruta, 60)
-    : Promise.resolve(null)));
+  const resultados = await cargarFotosApoderado(supabase, perfil);
   if (perfil !== datosActuales || usuario !== usuarioActual) return;
-  const imagen = (indice, nombre) => {
-    const resultado = resultados[indice];
-    if (!resultado) return '';
-    if (resultado.error) {
-      console.error('No se pudo cargar la foto del perfil:', resultado.error);
-      return '<span class="guardian-photo-error">No se pudo cargar la foto.</span>';
-    }
-    return `<img class="guardian-photo" src="${e(resultado.data.signedUrl)}" alt="Foto de ${e(nombre)}">`;
-  };
-  const nombre = `${perfil.nombre} ${perfil.apellido}`;
-  const responsables = [1, 2].filter(numero => perfil[`responsable_${numero}_nombre`]).map(numero => {
-    const nombreResponsable = perfil[`responsable_${numero}_nombre`];
-    return `<div class="guardian-person">${imagen(numero, nombreResponsable)}<div><p class="muted text-sm">Responsable ${numero}</p><p class="font-bold">${e(nombreResponsable)}</p></div></div>`;
-  }).join('') || '<p class="muted">No hay responsables registrados.</p>';
-  $('#perfil-resumen-contenido').innerHTML = `<div class="guardian-summary"><section><h3>Apoderado</h3><div class="guardian-person">${imagen(0, nombre)}<p class="font-bold">${e(nombre)}</p></div><dl class="guardian-details"><div><dt>Correo electrónico</dt><dd>${e(usuario.email)}</dd></div><div><dt>Teléfono WhatsApp</dt><dd>${e(perfil.telefono)}</dd></div><div><dt>Fecha de nacimiento</dt><dd>${e(formatoFecha(perfil.fecha_nacimiento))}</dd></div><div><dt>RUT</dt><dd>${e(formatoRut(perfil.rut))}</dd></div><div><dt>Dirección particular</dt><dd>${e(perfil.direccion)}</dd></div></dl></section><section><h3>Responsables</h3><div class="guardian-responsibles">${responsables}</div></section></div>`;
+  $('#perfil-resumen-contenido').innerHTML = resumenApoderado(perfil, usuario.email, resultados);
   cambiarVistaPerfil(false);
 }
 $('#perfil-editar').addEventListener('click', () => {
@@ -250,12 +235,14 @@ async function mostrarAlumnos() {
     $('#contenido').innerHTML = '<div class="card panel"><h2 class="font-black text-xl">Tu cuenta aún no está vinculada</h2><p class="muted mt-3">Comunícate con la escuela para verificar tu identidad y solicitar la vinculación de tus niños.</p><a class="btn btn-primary mt-5" href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">Contactar a la escuela</a></div>';
     return;
   }
-  const [evaluaciones, informes] = await Promise.all([
+  const [evaluaciones, informes, consentimientos] = await Promise.all([
     supabase.from('evaluaciones').select('*').order('actualizado_en', { ascending: false }),
-    supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false })
+    supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false }),
+    supabase.from('consentimientos_alumnos').select('*')
   ]);
   const evals = comprobar(evaluaciones);
   const reports = comprobar(informes);
+  const decisiones = comprobar(consentimientos);
   const alumnosConFotos = await Promise.all(alumnos.map(async alumno => {
     if (!alumno.foto_ruta) return { ...alumno, foto_url: '' };
     const foto = comprobar(await supabase.storage.from('fotos_alumnos').createSignedUrl(alumno.foto_ruta, 60));
@@ -264,11 +251,23 @@ async function mostrarAlumnos() {
   $('#contenido').innerHTML = alumnosConFotos.map(alumno => {
     const ev = evals.filter(item => item.alumno_id === alumno.id);
     const inf = reports.filter(item => item.alumno_id === alumno.id);
+    const consentimiento = decisiones.find(item => item.alumno_id === alumno.id);
     const foto = alumno.foto_url ? `<img class="student-profile-photo" src="${e(alumno.foto_url)}" alt="Foto de ${e(alumno.nombre)}">` : '';
-    return `<section class="card panel mb-5"><div class="student-profile-heading">${foto}<div><h2 class="text-2xl font-black">${e(alumno.nombre)}</h2><p class="muted">${e(alumno.nivel)}</p></div></div><h3 class="font-black text-lg mt-6">Evaluaciones</h3>${ev.length ? ev.map(item => `<article class="record"><h4 class="font-bold">${e(item.periodo)}</h4><p>Comunicación Integral: ${e(item.comunicacion)}\nDesarrollo Personal y Social: ${e(item.desarrollo)}\nInteracción y Comprensión del Entorno: ${e(item.entorno)}\nObservaciones: ${e(item.observaciones || 'Sin observaciones.')}</p></article>`).join('') : '<p class="muted mt-2">No hay evaluaciones registradas.</p>'}<h3 class="font-black text-lg mt-6">Informes fonoaudiológicos</h3>${inf.length ? inf.map(item => `<article class="record"><h4 class="font-bold">${e(item.tipo)} · ${e(formatoFecha(item.fecha))}</h4><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}\n<strong>Fonológico:</strong> ${e(item.fonologico)}\n<strong>Morfosintáctico:</strong> ${e(item.morfosintactico)}\n<strong>Léxico-semántico:</strong> ${e(item.lexico_semantico)}\n<strong>Pragmático:</strong> ${e(item.pragmatico)}\n<strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>${item.archivo_ruta ? `<button class="btn btn-light btn-small mt-3" data-archivo="${e(item.archivo_ruta)}">Abrir archivo adjunto</button>` : ''}</article>`).join('') : '<p class="muted mt-2">No hay informes registrados.</p>'}</section>`;
+    const formulario = permisos.map(({ campo, pregunta }) => `<label class="consent-option"><input type="checkbox" name="${e(campo)}"${consentimiento?.[campo] ? ' checked' : ''}><span>${e(pregunta)}</span></label>`).join('');
+    return `<section class="card panel mb-5"><div class="student-profile-heading">${foto}<div><h2 class="text-2xl font-black">${e(alumno.nombre)}</h2><p class="muted">${e(alumno.nivel)}</p></div></div><section class="mt-6" data-consentimiento><h3 class="font-black text-lg">Consentimiento de Privacidad</h3><div data-consentimiento-resumen>${resumenConsentimientos(consentimiento)}<button type="button" class="btn btn-light btn-small mt-3" data-consentimiento-accion="editar">${consentimiento ? 'Editar permisos' : 'Registrar permisos'}</button></div><form class="form-grid mt-3 hidden" data-consentimiento-form data-alumno-id="${e(alumno.id)}"><p class="muted text-sm">Marca las opciones que autorizas. Las opciones sin marcar se guardarán como no autorizadas.</p>${formulario}<div class="form-actions"><button class="btn btn-primary" type="submit">Guardar permisos</button><button class="btn btn-light" type="button" data-consentimiento-accion="cancelar">Cancelar</button></div></form></section><h3 class="font-black text-lg mt-6">Evaluaciones</h3>${ev.length ? ev.map(item => `<article class="record"><h4 class="font-bold">${e(item.periodo)}</h4><p>Comunicación Integral: ${e(item.comunicacion)}\nDesarrollo Personal y Social: ${e(item.desarrollo)}\nInteracción y Comprensión del Entorno: ${e(item.entorno)}\nObservaciones: ${e(item.observaciones || 'Sin observaciones.')}</p></article>`).join('') : '<p class="muted mt-2">No hay evaluaciones registradas.</p>'}<h3 class="font-black text-lg mt-6">Informes fonoaudiológicos</h3>${inf.length ? inf.map(item => `<article class="record"><h4 class="font-bold">${e(item.tipo)} · ${e(formatoFecha(item.fecha))}</h4><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}\n<strong>Fonológico:</strong> ${e(item.fonologico)}\n<strong>Morfosintáctico:</strong> ${e(item.morfosintactico)}\n<strong>Léxico-semántico:</strong> ${e(item.lexico_semantico)}\n<strong>Pragmático:</strong> ${e(item.pragmatico)}\n<strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>${item.archivo_ruta ? `<button class="btn btn-light btn-small mt-3" data-archivo="${e(item.archivo_ruta)}">Abrir archivo adjunto</button>` : ''}</article>`).join('') : '<p class="muted mt-2">No hay informes registrados.</p>'}</section>`;
   }).join('');
 }
 $('#contenido').addEventListener('click', async event => {
+  const cambio = event.target.closest('[data-consentimiento-accion]');
+  if (cambio) {
+    const seccion = cambio.closest('[data-consentimiento]');
+    const editando = cambio.dataset.consentimientoAccion === 'editar';
+    seccion.querySelector('[data-consentimiento-resumen]').classList.toggle('hidden', editando);
+    const form = seccion.querySelector('[data-consentimiento-form]');
+    if (!editando) form.reset();
+    form.classList.toggle('hidden', !editando);
+    return;
+  }
   const button = event.target.closest('[data-archivo]');
   if (!button) return;
   try {
@@ -281,6 +280,22 @@ $('#contenido').addEventListener('click', async event => {
       ventana.location.href = result.signedUrl;
     } catch (error) { ventana.close(); throw error; }
   } catch (error) { errorMensaje(error); }
+});
+$('#contenido').addEventListener('submit', async event => {
+  const form = event.target;
+  if (!form.matches('[data-consentimiento-form]')) return;
+  event.preventDefault();
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    if (!usuarioActual) throw new Error('Inicia sesión para guardar los permisos.');
+    const values = { alumno_id: form.dataset.alumnoId, apoderado_id: usuarioActual.id };
+    permisos.forEach(({ campo }) => { values[campo] = form.elements[campo].checked; });
+    comprobar(await supabase.from('consentimientos_alumnos').upsert(values, { onConflict: 'alumno_id,apoderado_id' }));
+    await mostrarAlumnos();
+    mensaje('Permisos de privacidad guardados.');
+  } catch (error) { errorMensaje(error); }
+  finally { button.disabled = false; }
 });
 if (supabase) supabase.auth.getSession().then(({ data, error }) => {
   if (error) throw error;

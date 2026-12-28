@@ -1,10 +1,12 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { comprimirImagen } from './utils/imageCompressor.js';
 import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
+import { cargarFotosApoderado, resumenApoderado } from './utils/perfilApoderado.js';
+import { permisos, estadoPermiso, resumenConsentimientos } from './utils/consentimientos.js';
 
 let rol = '';
 inicializarCamposRut();
-const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [] };
+const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [], consentimientos: [], notificaciones: [] };
 const puede = (...roles) => roles.includes(rol);
 const nombreAlumno = id => estado.alumnos.find(item => item.id === id)?.nombre || 'Alumno no disponible';
 const nombreApoderado = id => estado.perfiles.find(item => item.id === id)?.correo || 'Cuenta no disponible';
@@ -57,7 +59,8 @@ async function cargar() {
   const trabajos = [
     supabase.from('publicaciones').select('*').order('fecha', { ascending: false }),
     supabase.from('avisos').select('*').eq('id', 1).single(),
-    supabase.from('alumnos').select('*').order('nombre')
+    supabase.from('alumnos').select('*').order('nombre'),
+    supabase.from('consentimientos_alumnos').select('*')
   ];
   if (puede('admin', 'educadora')) trabajos.push(supabase.from('evaluaciones').select('*').order('actualizado_en', { ascending: false }));
   if (puede('admin', 'fonoaudiologa')) trabajos.push(supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false }));
@@ -65,6 +68,7 @@ async function cargar() {
     trabajos.push(supabase.from('perfiles_usuarios').select('id,correo').eq('rol', 'apoderado').order('correo'));
     trabajos.push(supabase.from('apoderados_alumnos').select('*'));
     trabajos.push(supabase.from('datos_apoderados').select('*'));
+    trabajos.push(supabase.from('notificaciones_apoderados').select('*').order('creado_en', { ascending: false }));
   }
   const resultados = await Promise.all(trabajos);
   let i = 0;
@@ -75,12 +79,16 @@ async function cargar() {
     const foto = comprobar(await supabase.storage.from('fotos_alumnos').createSignedUrl(alumno.foto_ruta, 60));
     return { ...alumno, foto_url: foto.signedUrl };
   }));
+  estado.consentimientos = comprobar(resultados[i++]);
   if (puede('admin', 'educadora')) estado.evaluaciones = comprobar(resultados[i++]);
   if (puede('admin', 'fonoaudiologa')) estado.informes = comprobar(resultados[i++]);
   if (rol === 'admin') {
     estado.perfiles = comprobar(resultados[i++]);
     estado.vinculos = comprobar(resultados[i++]);
-    estado.datosApoderados = comprobar(resultados[i++]);
+    estado.datosApoderados = await Promise.all(comprobar(resultados[i++]).map(async perfil => ({
+      ...perfil, fotos: await cargarFotosApoderado(supabase, perfil)
+    })));
+    estado.notificaciones = comprobar(resultados[i++]);
   }
   const form = $('#aviso-form');
   form.elements.activo.checked = aviso.activo;
@@ -102,7 +110,7 @@ function renderizar() {
     return `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)} · ${imagenes} ${imagenes === 1 ? 'foto' : 'fotos'}</p>${botones('publicaciones', p.id)}</article>`;
   }).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
   if (puede('admin', 'educadora', 'fonoaudiologa')) {
-    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(formatoRut(a.rut))} · ${e(a.nivel)} · Autorización para galería pública: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p></div></div>${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
+    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(formatoRut(a.rut))} · ${e(a.nivel)}</p></div></div><h5 class="font-bold mt-3">Consentimiento de privacidad</h5>${resumenConsentimientos(estado.consentimientos.find(item => item.alumno_id === a.id))}${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
   }
   if (puede('admin', 'educadora')) {
     $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="evaluaciones" data-id="${e(v.id)}">Imprimir / PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
@@ -112,27 +120,25 @@ function renderizar() {
   }
   if (rol === 'admin') {
     $('#vinculos-lista').innerHTML = estado.vinculos.length ? estado.vinculos.map(v => `<article class="record"><p>${e(nombreApoderado(v.apoderado_id))} · ${e(nombreAlumno(v.alumno_id))}</p><button class="btn btn-danger btn-small mt-2" data-accion="desvincular" data-apoderado="${e(v.apoderado_id)}" data-alumno="${e(v.alumno_id)}">Desvincular</button></article>`).join('') : '<p class="muted mt-3">No hay vínculos.</p>';
+    $('#notificaciones-apoderados').innerHTML = estado.notificaciones.length ? estado.notificaciones.map(n => {
+      const detalles = n.detalles || {};
+      let cambios;
+      if (n.tipo === 'consentimiento') {
+        cambios = permisos.filter(({ campo }) => !detalles.antes || detalles.antes[campo] !== detalles.despues?.[campo])
+          .map(({ campo, titulo }) => `${e(titulo)}: ${e(estadoPermiso(detalles.antes?.[campo]))} → ${e(estadoPermiso(detalles.despues?.[campo]))}`).join('<br>');
+      } else {
+        const nombres = { nombre: 'nombre', apellido: 'apellido', telefono: 'teléfono', fecha_nacimiento: 'fecha de nacimiento', rut: 'RUT', direccion: 'dirección', foto_ruta: 'foto', responsable_1_nombre: 'nombre del responsable 1', responsable_1_foto_ruta: 'foto del responsable 1', responsable_2_nombre: 'nombre del responsable 2', responsable_2_foto_ruta: 'foto del responsable 2' };
+        cambios = `Datos modificados: ${e((detalles.campos || []).map(campo => nombres[campo] || campo).join(', '))}`;
+      }
+      return `<article class="record"><p class="font-bold">${e(nombreApoderado(n.apoderado_id))}${n.alumno_id ? ` · ${e(nombreAlumno(n.alumno_id))}` : ''}</p><p class="muted text-sm">${e(new Date(n.creado_en).toLocaleString('es-CL'))} · ${n.leida_en ? 'Leída' : 'Nueva'}</p><p>${cambios}</p>${n.leida_en ? '' : `<button class="btn btn-light btn-small mt-2" data-accion="leer-notificacion" data-id="${e(n.id)}">Marcar como leída</button>`}</article>`;
+    }).join('') : '<p class="muted mt-3">No hay notificaciones.</p>';
     $('#datos-apoderados-lista').innerHTML = estado.perfiles.length ? estado.perfiles.map(perfil => {
       const datos = estado.datosApoderados.find(item => item.apoderado_id === perfil.id);
       if (!datos) return `<article class="record"><h4 class="font-bold">${e(perfil.correo)}</h4><p>Datos pendientes.</p></article>`;
-      const foto = (ruta, etiqueta) => ruta ? `<button type="button" class="btn btn-light btn-small mt-2" data-foto-apoderado="${e(ruta)}">${e(etiqueta)}</button>` : '';
-      return `<article class="record"><h4 class="font-bold">${e(`${datos.nombre || ''} ${datos.apellido || ''}`.trim() || perfil.correo)}</h4><p>Correo: ${e(perfil.correo)}\nTeléfono: ${e(datos.telefono || 'Pendiente')}\nNacimiento: ${e(formatoFecha(datos.fecha_nacimiento) || 'Pendiente')}\nRUT: ${e(formatoRut(datos.rut) || 'Pendiente')}\nDirección: ${e(datos.direccion || 'Pendiente')}</p>${foto(datos.foto_ruta, 'Ver foto del apoderado')}${[1, 2].map(n => datos[`responsable_${n}_nombre`] ? `<p>Responsable ${n}: ${e(datos[`responsable_${n}_nombre`])}</p>${foto(datos[`responsable_${n}_foto_ruta`], `Ver foto del responsable ${n}`)}` : '').join('')}</article>`;
+      return `<article class="record">${resumenApoderado(datos, perfil.correo, datos.fotos, true)}</article>`;
     }).join('') : '<p class="muted mt-3">No hay apoderados registrados.</p>';
   }
 }
-$('#datos-apoderados-lista').addEventListener('click', async event => {
-  const button = event.target.closest('[data-foto-apoderado]');
-  if (!button) return;
-  try {
-    const ventana = window.open('', '_blank');
-    if (!ventana) throw new Error('Permite ventanas emergentes para ver la foto.');
-    ventana.opener = null;
-    try {
-      const foto = comprobar(await supabase.storage.from('fotos_apoderados').createSignedUrl(button.dataset.fotoApoderado, 60));
-      ventana.location.href = foto.signedUrl;
-    } catch (error) { ventana.close(); throw error; }
-  } catch (error) { errorMensaje(error); }
-});
 function formulario(id, campos) {
   const form = $(`#${id}`);
   Object.entries(campos).forEach(([key, value]) => {
@@ -218,7 +224,7 @@ manejarFormulario('#alumno-form', async form => {
   if (estado.alumnos.some(alumno => alumno.id !== id && formatoRut(alumno.rut) === rutFormateado)) {
     throw new Error('Ya existe un alumno con este RUT.');
   }
-  const values = { nombre, rut: rutFormateado, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked };
+  const values = { nombre, rut: rutFormateado, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto };
   if (!id && file) values.id = crypto.randomUUID();
   let path;
   if (file) {
@@ -263,7 +269,13 @@ manejarFormulario('#informe-form', async form => {
   resetFormulario('informe-form');
 });
 manejarFormulario('#vinculo-form', async form => {
-  comprobar(await supabase.from('apoderados_alumnos').insert(datos(form)));
+  const vinculo = datos(form);
+  if (estado.vinculos.some(item => item.alumno_id === vinculo.alumno_id)) {
+    throw new Error('Este alumno ya tiene apoderado. Desvincula la cuenta actual antes de asignar otra.');
+  }
+  const result = await supabase.from('apoderados_alumnos').insert(vinculo);
+  if (result.error?.code === '23505') throw new Error('Este alumno ya tiene apoderado. Actualiza la página y revisa sus vínculos.');
+  comprobar(result);
   form.reset();
 });
 function cargarEvaluacionExistente() {
@@ -280,8 +292,12 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const { accion, tipo, id } = button.dataset;
   try {
+    if (accion === 'leer-notificacion') {
+      comprobar(await supabase.from('notificaciones_apoderados').update({ leida_en: new Date().toISOString() }).eq('id', id).select('id').single());
+      await cargar(); mensaje('Notificación marcada como leída.'); return;
+    }
     if (accion === 'desvincular') {
-      if (!confirm('¿Desvincular esta cuenta del alumno?')) return;
+      if (!confirm('¿Desvincular esta cuenta del alumno? Los permisos vigentes deberán volver a registrarse con el nuevo apoderado.')) return;
       comprobar(await supabase.from('apoderados_alumnos').delete().eq('apoderado_id', button.dataset.apoderado).eq('alumno_id', button.dataset.alumno));
       await cargar(); mensaje('Cuenta desvinculada.'); return;
     }
