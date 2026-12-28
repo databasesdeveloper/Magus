@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
+const comunes = vm.runInNewContext(
+  readFileSync(join(__dirname, '..', 'js', 'utils', 'common.js'), 'utf8').replace(/\bexport /g, '') +
+  '\n({ formatoRut, actualizarCampoRut })'
+);
 
 function crearEntorno() {
   const handlers = {};
@@ -31,7 +35,9 @@ function crearEntorno() {
   });
   const nombres = ['email', 'password', 'nombre', 'apellido', 'telefono', 'fecha_nacimiento', 'rut', 'direccion',
     'foto', 'responsable_1_nombre', 'responsable_1_foto', 'responsable_2_nombre', 'responsable_2_foto'];
-  const campos = () => Object.fromEntries(nombres.map(nombre => [nombre, { value: '', files: [] }]));
+  const campos = () => Object.fromEntries(nombres.map(nombre => [nombre, {
+    value: '', files: [], selectionStart: null, setCustomValidity() {}
+  }]));
   const auth = { ...elemento('auth-form'), elements: campos(), reset() {} };
   const submit = { disabled: false };
   const perfil = { ...elemento('perfil-form'), elements: campos(), reset() {}, querySelector: () => submit };
@@ -88,6 +94,9 @@ function crearEntorno() {
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[c]),
     formatoFecha: value => value,
+    formatoRut: comunes.formatoRut,
+    actualizarCampoRut: comunes.actualizarCampoRut,
+    inicializarCamposRut: () => {},
     hoy: () => '2026-12-28',
     mensaje: (texto, error) => mensajes.push({ texto, error }),
     errorMensaje: error => mensajes.push({ texto: error.message, error: true }),
@@ -121,6 +130,7 @@ test('registro conserva los datos y espera confirmación antes de pedir la foto'
   env.auth.elements.password.value = 'password123';
   await env.handlers['auth-form:submit'](evento(env.auth));
   assert.equal(env.signup.options.data.datos_apoderado.nombre, 'Ana');
+  assert.equal(env.signup.options.data.datos_apoderado.rut, '12.345.678-9');
   assert.equal(env.signup.options.emailRedirectTo, 'https://escuela.example/apoderados');
   assert.match(env.mensajes.at(-1).texto, /confirmar la cuenta/);
   assert.equal(env.auth.elements.email.value, 'test@example.org');
@@ -151,6 +161,7 @@ test('responsables requieren nombre y foto; guarda fotos privadas y limpia ante 
   env.fallarGuardado = false;
   await env.handlers['perfil-form:submit'](evento(env.perfil));
   assert.match(env.guardado.foto_ruta, /^user-1\//);
+  assert.equal(env.guardado.rut, '12.345.678-9');
   assert.match(env.guardado.responsable_1_foto_ruta, /^user-1\//);
   assert.equal(env.guardado.responsable_2_nombre, null);
   assert.equal(env.consultaAlumnos, 1);
@@ -170,12 +181,13 @@ test('responsables requieren nombre y foto; guarda fotos privadas y limpia ante 
 test('perfil completo se muestra en lectura y permite editar y cancelar', async () => {
   const env = crearEntorno();
   env.guardado = { nombre: 'Ana <Prueba>', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
-    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp',
+    rut: '170066839', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp',
     responsable_1_nombre: 'Carlos', responsable_1_foto_ruta: 'user-1/b.webp',
     responsable_2_nombre: 'Rosa', responsable_2_foto_ruta: 'user-1/c.webp' };
   await env.handlers['auth-form:submit'](evento(env.auth));
   const resumen = env.elementos['perfil-resumen-contenido'].innerHTML;
   assert.match(resumen, /Ana &lt;Prueba&gt;/);
+  assert.match(resumen, /17\.006\.683-9/);
   assert.match(resumen, /user-1\/a\.webp/);
   assert.match(resumen, /Carlos/);
   assert.match(resumen, /user-1\/b\.webp/);

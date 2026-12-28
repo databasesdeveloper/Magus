@@ -1,8 +1,9 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { comprimirImagen } from './utils/imageCompressor.js';
-import { $, datos, comprobar, escapeHTML as e, formatoFecha, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
 
 let rol = '';
+inicializarCamposRut();
 const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [] };
 const puede = (...roles) => roles.includes(rol);
 const nombreAlumno = id => estado.alumnos.find(item => item.id === id)?.nombre || 'Alumno no disponible';
@@ -37,6 +38,7 @@ function resetFormulario(id) {
   form.reset();
   if (form.elements.id) form.elements.id.value = '';
   if (form.elements.fecha) form.elements.fecha.value = hoy();
+  if (form.elements.rut) actualizarCampoRut(form.elements.rut);
 }
 async function iniciar(session) {
   if (!session) return;
@@ -100,7 +102,7 @@ function renderizar() {
     return `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)} · ${imagenes} ${imagenes === 1 ? 'foto' : 'fotos'}</p>${botones('publicaciones', p.id)}</article>`;
   }).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
   if (puede('admin', 'educadora', 'fonoaudiologa')) {
-    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(a.rut)} · ${e(a.nivel)} · Autorización para galería pública: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p></div></div>${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
+    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(formatoRut(a.rut))} · ${e(a.nivel)} · Autorización para galería pública: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p></div></div>${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
   }
   if (puede('admin', 'educadora')) {
     $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="evaluaciones" data-id="${e(v.id)}">Imprimir / PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
@@ -114,7 +116,7 @@ function renderizar() {
       const datos = estado.datosApoderados.find(item => item.apoderado_id === perfil.id);
       if (!datos) return `<article class="record"><h4 class="font-bold">${e(perfil.correo)}</h4><p>Datos pendientes.</p></article>`;
       const foto = (ruta, etiqueta) => ruta ? `<button type="button" class="btn btn-light btn-small mt-2" data-foto-apoderado="${e(ruta)}">${e(etiqueta)}</button>` : '';
-      return `<article class="record"><h4 class="font-bold">${e(`${datos.nombre || ''} ${datos.apellido || ''}`.trim() || perfil.correo)}</h4><p>Correo: ${e(perfil.correo)}\nTeléfono: ${e(datos.telefono || 'Pendiente')}\nNacimiento: ${e(formatoFecha(datos.fecha_nacimiento) || 'Pendiente')}\nRUT: ${e(datos.rut || 'Pendiente')}\nDirección: ${e(datos.direccion || 'Pendiente')}</p>${foto(datos.foto_ruta, 'Ver foto del apoderado')}${[1, 2].map(n => datos[`responsable_${n}_nombre`] ? `<p>Responsable ${n}: ${e(datos[`responsable_${n}_nombre`])}</p>${foto(datos[`responsable_${n}_foto_ruta`], `Ver foto del responsable ${n}`)}` : '').join('')}</article>`;
+      return `<article class="record"><h4 class="font-bold">${e(`${datos.nombre || ''} ${datos.apellido || ''}`.trim() || perfil.correo)}</h4><p>Correo: ${e(perfil.correo)}\nTeléfono: ${e(datos.telefono || 'Pendiente')}\nNacimiento: ${e(formatoFecha(datos.fecha_nacimiento) || 'Pendiente')}\nRUT: ${e(formatoRut(datos.rut) || 'Pendiente')}\nDirección: ${e(datos.direccion || 'Pendiente')}</p>${foto(datos.foto_ruta, 'Ver foto del apoderado')}${[1, 2].map(n => datos[`responsable_${n}_nombre`] ? `<p>Responsable ${n}: ${e(datos[`responsable_${n}_nombre`])}</p>${foto(datos[`responsable_${n}_foto_ruta`], `Ver foto del responsable ${n}`)}` : '').join('')}</article>`;
     }).join('') : '<p class="muted mt-3">No hay apoderados registrados.</p>';
   }
 }
@@ -139,6 +141,7 @@ function formulario(id, campos) {
     if (element.type === 'checkbox') element.checked = Boolean(value);
     else element.value = value ?? '';
   });
+  if (form.elements.rut) actualizarCampoRut(form.elements.rut);
   form.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 async function guardar(tabla, values, id) {
@@ -211,7 +214,11 @@ manejarFormulario('#alumno-form', async form => {
   const { id, nombre, rut, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto } = datos(form);
   const actual = estado.alumnos.find(alumno => alumno.id === id);
   const file = form.elements.foto.files[0];
-  const values = { nombre, rut: rut.trim(), fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked };
+  const rutFormateado = formatoRut(rut);
+  if (estado.alumnos.some(alumno => alumno.id !== id && formatoRut(alumno.rut) === rutFormateado)) {
+    throw new Error('Ya existe un alumno con este RUT.');
+  }
+  const values = { nombre, rut: rutFormateado, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked };
   if (!id && file) values.id = crypto.randomUUID();
   let path;
   if (file) {

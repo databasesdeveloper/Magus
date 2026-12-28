@@ -1,12 +1,13 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { comprimirImagen } from './utils/imageCompressor.js';
-import { $, datos, comprobar, escapeHTML as e, formatoFecha, hoy, mensaje, errorMensaje } from './utils/common.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje } from './utils/common.js';
 
 let modo = 'ingresar';
 let reenvioDisponible = false;
 let usuarioActual = null;
 let datosActuales = null;
 const camposPerfil = ['nombre', 'apellido', 'telefono', 'fecha_nacimiento', 'rut', 'direccion'];
+inicializarCamposRut();
 document.querySelectorAll('input[name="fecha_nacimiento"]').forEach(input => { input.max = hoy(); });
 const urlRedireccionApoderados = () => /^https?:$/.test(location.protocol) ? `${location.origin}/apoderados` : '';
 document.querySelectorAll('[data-auth-tab]').forEach(button => button.addEventListener('click', () => {
@@ -32,6 +33,7 @@ $('#auth-form').addEventListener('submit', async event => {
       const redirectTo = urlRedireccionApoderados();
       const datosApoderado = Object.fromEntries(camposPerfil.map(campo => [campo, valores[campo].trim()]));
       if (Object.values(datosApoderado).some(valor => !valor)) throw new Error('Completa todos los datos del apoderado.');
+      datosApoderado.rut = formatoRut(datosApoderado.rut);
       const options = { data: { datos_apoderado: datosApoderado } };
       if (redirectTo) options.emailRedirectTo = redirectTo;
       const { data, error } = await client.auth.signUp({ email, password, options });
@@ -117,6 +119,7 @@ function mostrarFormularioPerfil() {
   [...camposPerfil, 'responsable_1_nombre', 'responsable_2_nombre'].forEach(campo => {
     form.elements[campo].value = datosActuales?.[campo] || '';
   });
+  actualizarCampoRut(form.elements.rut);
   form.elements.foto.required = !datosActuales?.foto_ruta;
   $('#foto-estado').textContent = datosActuales?.foto_ruta ? ' Foto guardada.' : ' Foto obligatoria.';
   [1, 2].forEach(numero => {
@@ -153,7 +156,7 @@ async function mostrarResumenPerfil() {
     const nombreResponsable = perfil[`responsable_${numero}_nombre`];
     return `<div class="guardian-person">${imagen(numero, nombreResponsable)}<div><p class="muted text-sm">Responsable ${numero}</p><p class="font-bold">${e(nombreResponsable)}</p></div></div>`;
   }).join('') || '<p class="muted">No hay responsables registrados.</p>';
-  $('#perfil-resumen-contenido').innerHTML = `<div class="guardian-summary"><section><h3>Apoderado</h3><div class="guardian-person">${imagen(0, nombre)}<p class="font-bold">${e(nombre)}</p></div><dl class="guardian-details"><div><dt>Correo electrónico</dt><dd>${e(usuario.email)}</dd></div><div><dt>Teléfono WhatsApp</dt><dd>${e(perfil.telefono)}</dd></div><div><dt>Fecha de nacimiento</dt><dd>${e(formatoFecha(perfil.fecha_nacimiento))}</dd></div><div><dt>RUT</dt><dd>${e(perfil.rut)}</dd></div><div><dt>Dirección particular</dt><dd>${e(perfil.direccion)}</dd></div></dl></section><section><h3>Responsables</h3><div class="guardian-responsibles">${responsables}</div></section></div>`;
+  $('#perfil-resumen-contenido').innerHTML = `<div class="guardian-summary"><section><h3>Apoderado</h3><div class="guardian-person">${imagen(0, nombre)}<p class="font-bold">${e(nombre)}</p></div><dl class="guardian-details"><div><dt>Correo electrónico</dt><dd>${e(usuario.email)}</dd></div><div><dt>Teléfono WhatsApp</dt><dd>${e(perfil.telefono)}</dd></div><div><dt>Fecha de nacimiento</dt><dd>${e(formatoFecha(perfil.fecha_nacimiento))}</dd></div><div><dt>RUT</dt><dd>${e(formatoRut(perfil.rut))}</dd></div><div><dt>Dirección particular</dt><dd>${e(perfil.direccion)}</dd></div></dl></section><section><h3>Responsables</h3><div class="guardian-responsibles">${responsables}</div></section></div>`;
   cambiarVistaPerfil(false);
 }
 $('#perfil-editar').addEventListener('click', () => {
@@ -176,6 +179,7 @@ $('#perfil-form').addEventListener('submit', async event => {
     const values = { apoderado_id: usuarioActual.id };
     camposPerfil.forEach(campo => { values[campo] = form.elements[campo].value.trim(); });
     if (camposPerfil.some(campo => !values[campo])) throw new Error('Completa todos tus datos.');
+    values.rut = formatoRut(values.rut);
     const fotos = [{ campo: 'foto_ruta', input: 'foto' }];
     for (const numero of [1, 2]) {
       const nombre = form.elements[`responsable_${numero}_nombre`].value.trim();
