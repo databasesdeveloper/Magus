@@ -43,5 +43,5 @@ dialog{border:0;border-radius:18px;max-width:min(95vw,900px);max-height:90vh;pad
 .bg-\[#fbe6d6\]{background:#fbe6d6}.bg-\[#f5f8ee\]{background:#f5f8ee}.bg-\[#e6f0df\]{background:#e6f0df}.bg-\[#e7f1e2\]{background:#e7f1e2}.bg-\[#d9eedc\]{background:#d9eedc}.bg-\[#fbe1d8\]{background:#fbe1d8}.text-\[#255945\]{color:#255945}.text-\[#913c26\]{color:#913c26}
 
 @media(min-width:640px){.sm\:inline{display:inline}.sm\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(min-width:768px){.md\:flex{display:flex}.md\:hidden{display:none!important}.md\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.md\:text-6xl{font-size:3.75rem}.md\:py-24{padding-top:6rem;padding-bottom:6rem}.md\:-left-4{left:-1rem}}
+@media(min-width:768px){.md\:flex{display:flex!important}.md\:hidden{display:none!important}.md\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.md\:text-6xl{font-size:3.75rem}.md\:py-24{padding-top:6rem;padding-bottom:6rem}.md\:-left-4{left:-1rem}}
 @media(min-width:1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}
