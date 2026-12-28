@@ -8,14 +8,16 @@ async function cargar() {
     return;
   }
   const [avisos, publicaciones] = await Promise.all([
-    supabase.from('avisos').select('texto,urgencia').eq('id', 1).eq('activo', true).maybeSingle(),
+    supabase.from('avisos').select('texto,urgencia,imagen_ruta').eq('id', 1).eq('activo', true).maybeSingle(),
     supabase.from('publicaciones').select('*').order('fecha', { ascending: false }).order('creado_en', { ascending: false })
   ]);
   if (avisos.error) console.error('No se pudo cargar el aviso:', avisos.error);
-  else if (avisos.data?.texto) {
+  else if (avisos.data?.texto || avisos.data?.imagen_ruta) {
     const aviso = $('#aviso');
-    aviso.textContent = avisos.data.texto;
-    aviso.className = `text-center px-4 py-3 text-sm font-bold ${avisos.data.urgencia === 'importante' ? 'bg-[#fbe1d8] text-[#913c26]' : 'bg-[#d9eedc] text-[#255945]'}`;
+    const imagen = avisos.data.imagen_ruta ? supabase.storage.from('galeria').getPublicUrl(avisos.data.imagen_ruta).data.publicUrl : '';
+    const clase = avisos.data.urgencia === 'importante' ? 'quick-notice-important' : 'quick-notice-info';
+    aviso.className = `quick-notice ${clase}`;
+    aviso.innerHTML = `${imagen ? `<img class="quick-notice-image" src="${e(imagen)}" alt="">` : ''}${avisos.data.texto ? `<p class="quick-notice-text">${e(avisos.data.texto)}</p>` : ''}`;
   }
   if (publicaciones.error) {
     console.error('No se pudieron cargar las novedades:', publicaciones.error);
@@ -24,8 +26,12 @@ async function cargar() {
   }
   const posts = comprobar(publicaciones);
   lista.innerHTML = posts.length ? posts.map(post => {
-    const imagen = post.imagen_ruta ? supabase.storage.from('galeria').getPublicUrl(post.imagen_ruta).data.publicUrl : '';
-    return `<article class="card overflow-hidden">${imagen ? `<button type="button" class="w-full block" data-foto="${e(imagen)}" data-titulo="${e(post.titulo)}" aria-label="Ampliar foto: ${e(post.titulo)}"><img class="w-full h-52 object-cover" src="${e(imagen)}" alt="${e(post.titulo)}" loading="lazy"></button>` : '<div class="h-52 bg-[#e7f1e2] grid place-items-center text-6xl" aria-hidden="true">🌼</div>'}<div class="p-6"><span class="tag">${e(post.categoria)}</span><p class="text-sm muted mt-3">${e(formatoFecha(post.fecha))}</p><h3 class="text-xl font-black mt-2">${e(post.titulo)}</h3><p class="muted mt-3 whitespace-pre-wrap">${e(post.descripcion)}</p></div></article>`;
+    const rutas = post.imagenes_rutas?.length ? post.imagenes_rutas : post.imagen_ruta ? [post.imagen_ruta] : [];
+    const fotos = rutas.map((ruta, index) => {
+      const url = supabase.storage.from('galeria').getPublicUrl(ruta).data.publicUrl;
+      return `<button type="button" class="gallery-photo" data-foto="${e(url)}" data-titulo="${e(post.titulo)}" aria-label="Ampliar foto ${index + 1} de ${rutas.length}: ${e(post.titulo)}"><img src="${e(url)}" alt="${e(post.titulo)}" loading="lazy"></button>`;
+    }).join('');
+    return `<article class="card overflow-hidden">${rutas.length ? `<div class="gallery-photos ${rutas.length === 1 ? 'single' : ''}">${fotos}</div>` : '<div class="h-52 bg-[#e7f1e2] grid place-items-center text-6xl" aria-hidden="true">🌼</div>'}<div class="p-6"><span class="tag">${e(post.categoria)}</span><p class="text-sm muted mt-3">${e(formatoFecha(post.fecha))}</p><h3 class="text-xl font-black mt-2">${e(post.titulo)}</h3><p class="muted mt-3 whitespace-pre-wrap">${e(post.descripcion)}</p></div></article>`;
   }).join('') : '<p class="muted">Pronto compartiremos novedades de nuestra escuela.</p>';
 }
 lista.addEventListener('click', event => {

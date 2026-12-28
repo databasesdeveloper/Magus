@@ -67,7 +67,11 @@ async function cargar() {
   let i = 0;
   estado.publicaciones = comprobar(resultados[i++]);
   const aviso = comprobar(resultados[i++]);
-  estado.alumnos = comprobar(resultados[i++]);
+  estado.alumnos = await Promise.all(comprobar(resultados[i++]).map(async alumno => {
+    if (!alumno.foto_ruta) return { ...alumno, foto_url: '' };
+    const foto = comprobar(await supabase.storage.from('fotos_alumnos').createSignedUrl(alumno.foto_ruta, 60));
+    return { ...alumno, foto_url: foto.signedUrl };
+  }));
   if (puede('admin', 'educadora')) estado.evaluaciones = comprobar(resultados[i++]);
   if (puede('admin', 'fonoaudiologa')) estado.informes = comprobar(resultados[i++]);
   if (rol === 'admin') {
@@ -78,6 +82,7 @@ async function cargar() {
   form.elements.activo.checked = aviso.activo;
   form.elements.texto.value = aviso.texto;
   form.elements.urgencia.value = aviso.urgencia;
+  form.dataset.imagenRuta = aviso.imagen_ruta || '';
   renderizar();
 }
 function opciones(select, items, label) {
@@ -88,9 +93,14 @@ function opciones(select, items, label) {
 function renderizar() {
   document.querySelectorAll('.alumno-select').forEach(select => opciones(select, estado.alumnos, 'un alumno'));
   if (rol === 'admin') opciones($('#apoderado-select'), estado.perfiles, 'un apoderado');
-  $('#publicaciones-lista').innerHTML = estado.publicaciones.length ? estado.publicaciones.map(p => `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)}</p>${botones('publicaciones', p.id)}</article>`).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
+  $('#publicaciones-lista').innerHTML = estado.publicaciones.length ? estado.publicaciones.map(p => {
+    const imagenes = p.imagenes_rutas?.length || (p.imagen_ruta ? 1 : 0);
+    return `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)} · ${imagenes} ${imagenes === 1 ? 'foto' : 'fotos'}</p>${botones('publicaciones', p.id)}</article>`;
+  }).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
+  if (puede('admin', 'educadora', 'fonoaudiologa')) {
+    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(a.rut)} · ${e(a.nivel)} · Autorización para galería pública: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p></div></div>${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
+  }
   if (puede('admin', 'educadora')) {
-    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(a.rut)} · ${e(a.nivel)} · Autorización de imagen: ${a.autorizacion_imagen ? 'Sí' : 'No'}</p>${botones('alumnos', a.id)}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
     $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="evaluaciones" data-id="${e(v.id)}">Imprimir / PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
   }
   if (puede('admin', 'fonoaudiologa')) {
@@ -112,14 +122,14 @@ async function guardar(tabla, values, id) {
   const query = id ? supabase.from(tabla).update(values).eq('id', id) : supabase.from(tabla).insert(values);
   comprobar(await query.select().single());
 }
-async function subir(bucket, blob, extension, contentType) {
-  const path = `${crypto.randomUUID()}.${extension}`;
+async function subir(bucket, blob, extension, contentType, folder = '') {
+  const path = `${folder ? `${folder}/` : ''}${crypto.randomUUID()}.${extension}`;
   comprobar(await supabase.storage.from(bucket).upload(path, blob, { contentType, upsert: false }));
   return path;
 }
-async function limpiarSubida(bucket, path, original) {
-  if (path) {
-    const result = await supabase.storage.from(bucket).remove([path]);
+async function limpiarSubidas(bucket, paths, original) {
+  if (paths.length) {
+    const result = await supabase.storage.from(bucket).remove(paths);
     if (result.error) {
       console.error('No se pudo limpiar el archivo subido:', result.error);
       throw new Error(`${original.message || 'No se pudo guardar.'} Además, quedó un archivo sin asociar en Storage; avisa al administrador.`);
@@ -127,39 +137,77 @@ async function limpiarSubida(bucket, path, original) {
   }
   throw original;
 }
+async function limpiarSubida(bucket, path, original) {
+  return limpiarSubidas(bucket, path ? [path] : [], original);
+}
 function manejarFormulario(selector, accion) {
   $(selector).addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
     const button = form.querySelector('button[type="submit"], button:not([type])');
     button.disabled = true;
-    try { await accion(form); await cargar(); mensaje('Cambios guardados correctamente.'); }
+    try {
+      const advertencia = await accion(form);
+      await cargar();
+      mensaje(advertencia || 'Cambios guardados correctamente.', Boolean(advertencia));
+    }
     catch (error) { errorMensaje(error); }
     finally { button.disabled = false; }
   });
 }
 manejarFormulario('#publicacion-form', async form => {
   const { id, titulo, descripcion, categoria, fecha } = datos(form);
-  const file = form.elements.imagen.files[0];
+  const files = Array.from(form.elements.imagenes.files);
+  const existente = estado.publicaciones.find(item => item.id === id);
+  const imagenesActuales = existente?.imagenes_rutas?.length ? existente.imagenes_rutas : existente?.imagen_ruta ? [existente.imagen_ruta] : [];
   const values = { titulo, descripcion, categoria, fecha };
-  let path;
-  if (file) {
-    path = await subir('galeria', await comprimirImagen(file), 'webp', 'image/webp');
-    values.imagen_ruta = path;
+  const paths = [];
+  try {
+    for (const file of files) paths.push(await subir('galeria', await comprimirImagen(file), 'webp', 'image/webp'));
+    values.imagenes_rutas = [...imagenesActuales, ...paths];
+    await guardar('publicaciones', values, id);
+  } catch (error) {
+    await limpiarSubidas('galeria', paths, error);
   }
-  try { await guardar('publicaciones', values, id); }
-  catch (error) { await limpiarSubida('galeria', path, error); }
   resetFormulario('publicacion-form');
 });
 manejarFormulario('#aviso-form', async form => {
   const values = { texto: form.elements.texto.value.trim(), urgencia: form.elements.urgencia.value, activo: form.elements.activo.checked };
   if (values.activo && !values.texto) throw new Error('Escribe un texto antes de activar el aviso.');
-  await guardar('avisos', values, 1);
+  const file = form.elements.imagen.files[0];
+  let path;
+  if (file) {
+    path = await subir('galeria', await comprimirImagen(file), 'webp', 'image/webp');
+    values.imagen_ruta = path;
+  }
+  try { await guardar('avisos', values, 1); }
+  catch (error) { await limpiarSubida('galeria', path, error); }
+  form.elements.imagen.value = '';
 });
 manejarFormulario('#alumno-form', async form => {
   const { id, nombre, rut, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto } = datos(form);
-  await guardar('alumnos', { nombre, rut: rut.trim(), fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked }, id);
+  const actual = estado.alumnos.find(alumno => alumno.id === id);
+  const file = form.elements.foto.files[0];
+  const values = { nombre, rut: rut.trim(), fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto, autorizacion_imagen: form.elements.autorizacion_imagen.checked };
+  if (!id && file) values.id = crypto.randomUUID();
+  let path;
+  if (file) {
+    const alumnoId = id || values.id;
+    path = await subir('fotos_alumnos', await comprimirImagen(file), 'webp', 'image/webp', alumnoId);
+    values.foto_ruta = path;
+  }
+  try { await guardar('alumnos', values, id); }
+  catch (error) { await limpiarSubida('fotos_alumnos', path, error); }
+  let advertencia = '';
+  if (file && actual?.foto_ruta) {
+    const result = await supabase.storage.from('fotos_alumnos').remove([actual.foto_ruta]);
+    if (result.error) {
+      console.error('No se pudo reemplazar la foto anterior del alumno:', result.error);
+      advertencia = 'La nueva foto se guardó, pero no se pudo borrar la anterior de Storage.';
+    }
+  }
   resetFormulario('alumno-form');
+  return advertencia;
 });
 manejarFormulario('#evaluacion-form', async form => {
   const values = datos(form);
@@ -213,11 +261,19 @@ document.addEventListener('click', async event => {
       const forms = { publicaciones: 'publicacion-form', alumnos: 'alumno-form', evaluaciones: 'evaluacion-form', informes: 'informe-form' };
       formulario(forms[tipo], item);
     } else if (accion === 'eliminar') {
-      const advertencia = tipo === 'alumnos' ? ' Se eliminarán también sus evaluaciones, informes y vínculos; los archivos de Storage deben revisarse por separado.' : ' Los archivos asociados no se eliminan automáticamente de Storage.';
+      const advertencia = tipo === 'alumnos' ? ' Se eliminarán también sus evaluaciones, informes y vínculos; los adjuntos de informes deben revisarse por separado.' : ' Los archivos asociados no se eliminan automáticamente de Storage.';
       if (!confirm(`¿Eliminar este registro?${advertencia}`)) return;
       const tablas = { publicaciones: 'publicaciones', alumnos: 'alumnos', evaluaciones: 'evaluaciones', informes: 'informes_fonoaudiologia' };
       comprobar(await supabase.from(tablas[tipo]).delete().eq('id', id).select().single());
-      await cargar(); mensaje('Registro eliminado.');
+      let avisoFoto = '';
+      if (tipo === 'alumnos' && item.foto_ruta) {
+        const result = await supabase.storage.from('fotos_alumnos').remove([item.foto_ruta]);
+        if (result.error) {
+          console.error('No se pudo borrar la foto del alumno:', result.error);
+          avisoFoto = 'El alumno se eliminó, pero no se pudo borrar su foto de Storage.';
+        }
+      }
+      await cargar(); mensaje(avisoFoto || 'Registro eliminado.', Boolean(avisoFoto));
     } else if (accion === 'imprimir') {
       if (tipo === 'evaluaciones') imprimir('Resumen de evaluaciones', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Periodo:</strong> ${e(item.periodo)}</p><p><strong>Comunicación Integral:</strong> ${e(item.comunicacion)}\n<strong>Desarrollo Personal y Social:</strong> ${e(item.desarrollo)}\n<strong>Interacción y Comprensión del Entorno:</strong> ${e(item.entorno)}</p><p><strong>Observaciones:</strong> ${e(item.observaciones)}</p>`);
       else imprimir('Informe fonoaudiológico', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Fecha:</strong> ${e(formatoFecha(item.fecha))}\n<strong>Tipo:</strong> ${e(item.tipo)}</p><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}</p><p><strong>Área fonológica:</strong> ${e(item.fonologico)}\n<strong>Área morfosintáctica:</strong> ${e(item.morfosintactico)}\n<strong>Área léxico-semántica:</strong> ${e(item.lexico_semantico)}\n<strong>Área pragmática:</strong> ${e(item.pragmatico)}</p><p><strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>`);

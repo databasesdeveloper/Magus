@@ -31,13 +31,14 @@ create table public.publicaciones (
   descripcion text not null default '',
   categoria text not null,
   fecha date not null,
-  imagen_ruta text,
+  imagenes_rutas text[] not null default '{}'::text[],
   creado_en timestamptz not null default now()
 );
 create table public.avisos (
   id integer primary key default 1 check (id = 1),
   activo boolean not null default false,
   texto text not null default '',
+  imagen_ruta text,
   urgencia text not null default 'informativo' check (urgencia in ('informativo', 'importante'))
 );
 insert into public.avisos (id) values (1);
@@ -50,6 +51,7 @@ create table public.alumnos (
   nivel text not null check (nivel in ('Medio Mayor', 'Prekínder (NT1)', 'Kínder (NT2)')),
   apoderado_nombre text not null,
   apoderado_contacto text not null,
+  foto_ruta text,
   autorizacion_imagen boolean not null default false,
   creado_en timestamptz not null default now()
 );
@@ -169,6 +171,7 @@ create policy "admin y fono gestionan informes" on public.informes_fonoaudiologi
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values
   ('galeria', 'galeria', true, 5242880, array['image/webp']),
+  ('fotos_alumnos', 'fotos_alumnos', false, 5242880, array['image/webp']),
   ('documentos_privados', 'documentos_privados', false, 10485760,
     array['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
 
@@ -190,3 +193,15 @@ create policy "fono sube documentos" on storage.objects for insert to authentica
   with check (bucket_id = 'documentos_privados' and (select public.mi_rol()) in ('admin', 'fonoaudiologa'));
 create policy "fono elimina documentos" on storage.objects for delete to authenticated
   using (bucket_id = 'documentos_privados' and (select public.mi_rol()) in ('admin', 'fonoaudiologa'));
+create policy "fotos alumnos visibles al personal o apoderado vinculado" on storage.objects for select to authenticated
+  using (bucket_id = 'fotos_alumnos' and (
+    (select public.mi_rol()) in ('admin', 'educadora', 'fonoaudiologa')
+    or exists (
+      select 1 from public.alumnos a
+      where a.foto_ruta = name and public.es_apoderado_de(a.id)
+    )
+  ));
+create policy "admin y educadora suben fotos alumnos" on storage.objects for insert to authenticated
+  with check (bucket_id = 'fotos_alumnos' and (select public.mi_rol()) in ('admin', 'educadora'));
+create policy "admin y educadora eliminan fotos alumnos" on storage.objects for delete to authenticated
+  using (bucket_id = 'fotos_alumnos' and (select public.mi_rol()) in ('admin', 'educadora'));

@@ -7,6 +7,9 @@ Aplicación estática para Vercel con Supabase Auth, Postgres y Storage.
 ```text
 magus/
 ├── schema.sql
+├── migrations/
+│   ├── 20261228_galeria_multiple_y_aviso_banner.sql
+│   └── 20261228_fotos_privadas_alumnos.sql
 ├── index.html
 ├── admin.html
 ├── apoderados.html
@@ -40,6 +43,9 @@ magus/
    Comprueba que se haya actualizado una fila. Para otros funcionarios, crea sus usuarios y cambia el rol en SQL a `educadora` o `fonoaudiologa`. Los usuarios nuevos se crean como `apoderado` por defecto; no existe una opción de autoasignación de roles.
 5. Publica el contenido de esta carpeta en Vercel como sitio estático, sin comando de compilación y con la raíz del proyecto apuntando a esta carpeta. `vercel.json` habilita las rutas `/admin` y `/apoderados`. Para pruebas locales usa un servidor HTTP estático con fallback equivalente para esas rutas; abrir los archivos con `file://` no funciona.
 
+Si ya ejecutaste la versión anterior de `schema.sql`, **no la vuelvas a ejecutar**. Ejecuta una sola vez `migrations/20261228_galeria_multiple_y_aviso_banner.sql` en el SQL Editor. Añade soporte para varias fotos por publicación y una imagen para el aviso principal, y conserva las fotos existentes.
+Para habilitar fotos privadas por alumno, ejecuta también `migrations/20261228_fotos_privadas_alumnos.sql`. Si todavía no aplicaste la migración anterior, ejecuta primero la de galería y avisos. Las fotos de alumnos quedan en un bucket privado; solo el personal puede gestionarlas y solo los apoderados vinculados pueden leerlas.
+
 ## Acceso de apoderados
 
 El apoderado crea su propia cuenta en `/apoderados` y confirma el correo. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos y un alumno a varios apoderados; el administrador puede revocar cada vínculo.
@@ -50,9 +56,10 @@ Un informe existente no se puede trasladar a otro alumno: crea uno nuevo si corr
 ## Operación y privacidad
 
 - Antes de publicar fotos, el personal debe comprobar la autorización de imagen de **todas** las personas que aparezcan. La aplicación registra la autorización, pero no reconoce personas ni impide automáticamente publicar imágenes sin consentimiento.
+- La foto privada del perfil del alumno no se publica en la galería. Verifica la autorización correspondiente antes de cargarla y limita el acceso a funcionarios y apoderados vinculados.
 - El horario no fue proporcionado: se muestra una indicación para consultarlo, en vez de inventarlo.
-- Las imágenes públicas se convierten en el navegador a WebP con calidad 0,75 y ancho máximo de 1280 px. La galería es pública. Los respaldos de informes se guardan en un bucket privado y se abren mediante enlaces firmados de 60 segundos.
-- Al reemplazar o borrar una publicación, informe o alumno, los archivos antiguos **no se eliminan automáticamente**. Un administrador debe revisar y borrar los objetos huérfanos desde Storage conforme a las políticas de retención de la escuela. No borres archivos que aún estén vinculados. También deben contemplarse las copias de seguridad y las políticas de eliminación de Supabase.
+- Las fotos de galería y los banners de avisos se convierten en el navegador a WebP con calidad 0,75 y ancho máximo de 1280 px. Son públicos. Los respaldos de informes se guardan en un bucket privado y se abren mediante enlaces firmados de 60 segundos.
+- Al reemplazar la imagen del aviso o borrar una publicación, informe o alumno, los archivos antiguos **no se eliminan automáticamente**. Un administrador debe revisar y borrar los objetos huérfanos desde Storage conforme a las políticas de retención de la escuela. No borres archivos que aún estén vinculados. También deben contemplarse las copias de seguridad y las políticas de eliminación de Supabase.
 - Verifica que las configuraciones de correo, respaldo, retención, consentimiento, acceso institucional y cumplimiento de privacidad aplicables estén listas antes de cargar datos reales, especialmente datos de salud de menores. Usa cuentas separadas, contraseñas seguras y medidas adicionales de acceso en el proveedor. No uses datos reales en pruebas.
 - El botón **Imprimir / PDF** abre el diálogo del navegador; selecciona «Guardar como PDF». La escuela y los apoderados deben proteger las copias descargadas.
 - Tailwind, Supabase JS y fuentes se cargan desde CDN; el sitio requiere conexión a esos servicios. El mapa usa Google Maps. El Play CDN de Tailwind advierte que está pensado para desarrollo; para una publicación de producción se recomienda reemplazarlo por CSS compilado y fijar las versiones de las dependencias externas.
