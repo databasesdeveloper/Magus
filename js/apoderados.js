@@ -3,6 +3,7 @@ import { comprimirImagen } from './utils/imageCompressor.js';
 import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje } from './utils/common.js';
 import { cargarFotosApoderado, resumenApoderado } from './utils/perfilApoderado.js';
 import { permisos, resumenConsentimientos } from './utils/consentimientos.js';
+import { descargarDocumento } from './utils/documentos.mjs';
 
 let modo = 'ingresar';
 let reenvioDisponible = false;
@@ -110,6 +111,7 @@ async function mostrarSesion(session) {
     return;
   }
   await mostrarResumenPerfil();
+  await mostrarSolicitudes();
   await mostrarAlumnos();
 }
 function perfilCompleto() {
@@ -229,10 +231,38 @@ $('#perfil-form').addEventListener('click', async event => {
     } catch (error) { ventana.close(); throw error; }
   } catch (error) { errorMensaje(error); }
 });
+async function mostrarSolicitudes() {
+  const registros = comprobar(await supabase.from('solicitudes_vinculacion').select('id,alumno_nombre,alumno_rut,estado,creado_en').eq('apoderado_id', usuarioActual.id).order('creado_en', { ascending: false }));
+  const etiquetas = { pendiente: 'Pendiente de revisión', aprobada: 'Aprobada', rechazada: 'Rechazada' };
+  $('#solicitudes-lista').innerHTML = registros.length ? `<h3 class="font-bold mb-2">Mis solicitudes</h3>${registros.map(item => `<article class="record"><p class="font-bold">${e(item.alumno_nombre)} · ${e(formatoRut(item.alumno_rut))}</p><p class="muted text-sm">${e(etiquetas[item.estado] || item.estado)} · ${e(formatoFecha(item.creado_en.slice(0, 10)))}</p></article>`).join('')}` : '<p class="muted text-sm mt-4">Aún no has enviado solicitudes.</p>';
+}
+$('#solicitud-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"], button:not([type])');
+  button.disabled = true;
+  try {
+    if (!usuarioActual) throw new Error('Inicia sesión para solicitar la vinculación.');
+    const alumno_nombre = form.elements.alumno_nombre.value.trim();
+    const alumno_rut = formatoRut(form.elements.alumno_rut.value);
+    if (!alumno_nombre || !/^\d{1,8}[\dK]$/.test(alumno_rut.replace(/[.\s-]/g, ''))) {
+      throw new Error('Escribe el nombre completo del alumno y un RUT válido.');
+    }
+    const result = await supabase.from('solicitudes_vinculacion').insert({
+      apoderado_id: usuarioActual.id, alumno_nombre, alumno_rut
+    });
+    if (result.error?.code === '23505') throw new Error('Ya tienes una solicitud pendiente con ese RUT.');
+    comprobar(result);
+    form.reset();
+    await mostrarSolicitudes();
+    mensaje('Solicitud enviada. La escuela verificará los datos antes de resolverla.');
+  } catch (error) { errorMensaje(error); }
+  finally { button.disabled = false; }
+});
 async function mostrarAlumnos() {
   const alumnos = comprobar(await supabase.from('alumnos').select('id,nombre,nivel,foto_ruta').order('nombre'));
   if (!alumnos.length) {
-    $('#contenido').innerHTML = '<div class="card panel"><h2 class="font-black text-xl">Tu cuenta aún no está vinculada</h2><p class="muted mt-3">Comunícate con la escuela para verificar tu identidad y solicitar la vinculación de tus niños.</p><a class="btn btn-primary mt-5" href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">Contactar a la escuela</a></div>';
+    $('#contenido').innerHTML = '<div class="card panel"><h2 class="font-black text-xl">Tu cuenta aún no está vinculada</h2><p class="muted mt-3">Envía una solicitud de vinculación en esta misma página. La escuela verificará tu identidad; hasta entonces no se mostrará información de alumnos.</p><a class="btn btn-primary mt-5" href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">¿Necesitas ayuda? Contacta a la escuela</a></div>';
     return;
   }
   const [evaluaciones, informes, consentimientos] = await Promise.all([
@@ -254,10 +284,18 @@ async function mostrarAlumnos() {
     const consentimiento = decisiones.find(item => item.alumno_id === alumno.id);
     const foto = alumno.foto_url ? `<img class="student-profile-photo" src="${e(alumno.foto_url)}" alt="Foto de ${e(alumno.nombre)}">` : '';
     const formulario = permisos.map(({ campo, pregunta }) => `<label class="consent-option"><input type="checkbox" name="${e(campo)}"${consentimiento?.[campo] ? ' checked' : ''}><span>${e(pregunta)}</span></label>`).join('');
-    return `<section class="card panel mb-5"><div class="student-profile-heading">${foto}<div><h2 class="text-2xl font-black">${e(alumno.nombre)}</h2><p class="muted">${e(alumno.nivel)}</p></div></div><section class="mt-6" data-consentimiento><h3 class="font-black text-lg">Consentimiento de Privacidad</h3><div data-consentimiento-resumen>${resumenConsentimientos(consentimiento)}<button type="button" class="btn btn-light btn-small mt-3" data-consentimiento-accion="editar">${consentimiento ? 'Editar permisos' : 'Registrar permisos'}</button></div><form class="form-grid mt-3 hidden" data-consentimiento-form data-alumno-id="${e(alumno.id)}"><p class="muted text-sm">Marca las opciones que autorizas. Las opciones sin marcar se guardarán como no autorizadas.</p>${formulario}<div class="form-actions"><button class="btn btn-primary" type="submit">Guardar permisos</button><button class="btn btn-light" type="button" data-consentimiento-accion="cancelar">Cancelar</button></div></form></section><h3 class="font-black text-lg mt-6">Evaluaciones</h3>${ev.length ? ev.map(item => `<article class="record"><h4 class="font-bold">${e(item.periodo)}</h4><p>Comunicación Integral: ${e(item.comunicacion)}\nDesarrollo Personal y Social: ${e(item.desarrollo)}\nInteracción y Comprensión del Entorno: ${e(item.entorno)}\nObservaciones: ${e(item.observaciones || 'Sin observaciones.')}</p></article>`).join('') : '<p class="muted mt-2">No hay evaluaciones registradas.</p>'}<h3 class="font-black text-lg mt-6">Informes fonoaudiológicos</h3>${inf.length ? inf.map(item => `<article class="record"><h4 class="font-bold">${e(item.tipo)} · ${e(formatoFecha(item.fecha))}</h4><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}\n<strong>Fonológico:</strong> ${e(item.fonologico)}\n<strong>Morfosintáctico:</strong> ${e(item.morfosintactico)}\n<strong>Léxico-semántico:</strong> ${e(item.lexico_semantico)}\n<strong>Pragmático:</strong> ${e(item.pragmatico)}\n<strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>${item.archivo_ruta ? `<button class="btn btn-light btn-small mt-3" data-archivo="${e(item.archivo_ruta)}">Abrir archivo adjunto</button>` : ''}</article>`).join('') : '<p class="muted mt-2">No hay informes registrados.</p>'}</section>`;
+    return `<section class="card panel mb-5"><div class="student-profile-heading">${foto}<div><h2 class="text-2xl font-black">${e(alumno.nombre)}</h2><p class="muted">${e(alumno.nivel)}</p></div></div><section class="mt-6" data-consentimiento><h3 class="font-black text-lg">Consentimiento de Privacidad</h3><div data-consentimiento-resumen>${resumenConsentimientos(consentimiento)}<button type="button" class="btn btn-light btn-small mt-3" data-consentimiento-accion="editar">${consentimiento ? 'Editar permisos' : 'Registrar permisos'}</button></div><form class="form-grid mt-3 hidden" data-consentimiento-form data-alumno-id="${e(alumno.id)}"><p class="muted text-sm">Marca las opciones que autorizas. Las opciones sin marcar se guardarán como no autorizadas.</p>${formulario}<div class="form-actions"><button class="btn btn-primary" type="submit">Guardar permisos</button><button class="btn btn-light" type="button" data-consentimiento-accion="cancelar">Cancelar</button></div></form></section><h3 class="font-black text-lg mt-6">Evaluaciones</h3>${ev.length ? ev.map(item => `<article class="record"><h4 class="font-bold">${e(item.periodo)}</h4><p>Comunicación Integral: ${e(item.comunicacion)}\nDesarrollo Personal y Social: ${e(item.desarrollo)}\nInteracción y Comprensión del Entorno: ${e(item.entorno)}\nObservaciones: ${e(item.observaciones || 'Sin observaciones.')}</p><button class="btn btn-light btn-small mt-3" data-pdf="evaluaciones" data-id="${e(item.id)}">Descargar PDF</button></article>`).join('') : '<p class="muted mt-2">No hay evaluaciones registradas.</p>'}<h3 class="font-black text-lg mt-6">Informes fonoaudiológicos</h3>${inf.length ? inf.map(item => `<article class="record"><h4 class="font-bold">${e(item.tipo)} · ${e(formatoFecha(item.fecha))}</h4><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}\n<strong>Fonológico:</strong> ${e(item.fonologico)}\n<strong>Morfosintáctico:</strong> ${e(item.morfosintactico)}\n<strong>Léxico-semántico:</strong> ${e(item.lexico_semantico)}\n<strong>Pragmático:</strong> ${e(item.pragmatico)}\n<strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p><button class="btn btn-light btn-small mt-3" data-pdf="informes" data-id="${e(item.id)}">Descargar PDF</button>${item.archivo_ruta ? `<button class="btn btn-light btn-small mt-3" data-archivo="${e(item.archivo_ruta)}">Abrir archivo adjunto</button>` : ''}</article>`).join('') : '<p class="muted mt-2">No hay informes registrados.</p>'}</section>`;
   }).join('');
 }
 $('#contenido').addEventListener('click', async event => {
+  const pdf = event.target.closest('[data-pdf]');
+  if (pdf) {
+    pdf.disabled = true;
+    try { await descargarDocumento(supabase, pdf.dataset.pdf, pdf.dataset.id); }
+    catch (error) { errorMensaje(error); }
+    finally { pdf.disabled = false; }
+    return;
+  }
   const cambio = event.target.closest('[data-consentimiento-accion]');
   if (cambio) {
     const seccion = cambio.closest('[data-consentimiento]');

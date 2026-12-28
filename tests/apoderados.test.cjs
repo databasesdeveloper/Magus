@@ -26,6 +26,9 @@ function crearEntorno() {
   let consultaAlumnos = 0;
   let fallarGuardado = false;
   let fallarFoto = false;
+  let solicitudGuardada = null;
+  let fallarSolicitud = false;
+  let solicitudes = [];
   let alumnos = [];
   let decisiones = [];
   const elemento = id => ({
@@ -51,12 +54,17 @@ function crearEntorno() {
   const auth = { ...elemento('auth-form'), elements: campos(), reset() {} };
   const submit = { disabled: false };
   const perfil = { ...elemento('perfil-form'), elements: campos(), reset() {}, querySelector: () => submit };
+  const solicitudForm = { ...elemento('solicitud-form'), elements: {
+    alumno_nombre: { value: '' }, alumno_rut: { value: '' }
+  }, reset() {}, querySelector: () => submit };
   const ids = ['auth-submit', 'registro-info', 'registro-datos', 'resend-confirmation', 'logout', 'portal', 'auth',
     'contenido', 'usuario', 'foto-estado', 'responsable-1-estado', 'responsable-2-estado',
-    'perfil-resumen', 'perfil-resumen-contenido', 'perfil-editar', 'perfil-cancelar'];
+    'perfil-resumen', 'perfil-resumen-contenido', 'perfil-editar', 'perfil-cancelar',
+    'solicitudes-lista'];
   const elementos = Object.fromEntries(ids.map(id => [id, elemento(id)]));
   elementos['auth-form'] = auth;
   elementos['perfil-form'] = perfil;
+  elementos['solicitud-form'] = solicitudForm;
   const tabs = ['ingresar', 'registro'].map(tab => ({ ...elemento(tab), dataset: { authTab: tab } }));
   const session = { user: { id: 'user-1', email: 'test@example.org' } };
   const supabase = {
@@ -73,6 +81,7 @@ function crearEntorno() {
         maybeSingle: async () => ({ data: guardado }),
         order: async () => {
           if (tabla === 'alumnos') { consultaAlumnos++; return { data: alumnos }; }
+          if (tabla === 'solicitudes_vinculacion') return { data: solicitudes };
           return { data: [] };
         },
         then: (resolve, reject) => Promise.resolve({ data: tabla === 'consentimientos_alumnos' ? decisiones : [] }).then(resolve, reject),
@@ -80,6 +89,12 @@ function crearEntorno() {
           if (tabla === 'consentimientos_alumnos') { decisiones = [{ ...values }]; return { data: null }; }
           if (fallarGuardado) return { error: new Error('Error de prueba') };
           guardado = { ...values };
+          return { data: null };
+        },
+        insert: async values => {
+          if (fallarSolicitud) return { error: { code: '23505', message: 'duplicate' } };
+          solicitudGuardada = { ...values };
+          solicitudes = [{ ...solicitudGuardada, id: 'solicitud-1', estado: 'pendiente', creado_en: '2026-12-28T12:00:00Z' }];
           return { data: null };
         }
       };
@@ -123,12 +138,14 @@ function crearEntorno() {
     .replace(/^import .*;\r?\n/gm, '');
   vm.runInNewContext(codigo, sandbox);
   return {
-    handlers, tabs, auth, perfil, mensajes, subidas, eliminadas, submit, elementos,
+    handlers, tabs, auth, perfil, solicitudForm, mensajes, subidas, eliminadas, submit, elementos,
     get guardado() { return guardado; },
     set guardado(value) { guardado = value; },
     get signup() { return signup; },
     get consultaAlumnos() { return consultaAlumnos; },
     get decisiones() { return decisiones; },
+    get solicitudGuardada() { return solicitudGuardada; },
+    set fallarSolicitud(value) { fallarSolicitud = value; },
     set alumnos(value) { alumnos = value; },
     set fallarGuardado(value) { fallarGuardado = value; },
     set fallarFoto(value) { fallarFoto = value; }
@@ -251,4 +268,35 @@ test('consentimientos pendientes se guardan por alumno con las tres decisiones',
   assert.equal(env.decisiones[0].logros, false);
   assert.match(env.elementos.contenido.innerHTML, /No autorizado/);
   assert.doesNotMatch(env.elementos.contenido.innerHTML, />Pendiente</);
+});
+
+test('solicitud de vinculación envía nombre y RUT normalizado sin dar acceso directo', async () => {
+  const env = crearEntorno();
+  env.guardado = { nombre: 'Ana', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
+    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp' };
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  env.solicitudForm.elements.alumno_nombre.value = 'Nombre del alumno';
+  env.solicitudForm.elements.alumno_rut.value = '12345678-9';
+  await env.handlers['solicitud-form:submit'](evento(env.solicitudForm));
+  assert.deepEqual(env.solicitudGuardada, {
+    apoderado_id: 'user-1', alumno_nombre: 'Nombre del alumno', alumno_rut: '12.345.678-9'
+  });
+  assert.match(env.elementos['solicitudes-lista'].innerHTML, /Pendiente de revisión/);
+  assert.equal(env.consultaAlumnos, 1);
+});
+
+test('solicitud rechaza el RUT incorrecto y reporta duplicados', async () => {
+  const env = crearEntorno();
+  env.guardado = { nombre: 'Ana', apellido: 'Pérez', telefono: '123', fecha_nacimiento: '1990-01-01',
+    rut: '123-4', direccion: 'Calle 1', foto_ruta: 'user-1/a.webp' };
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  env.solicitudForm.elements.alumno_nombre.value = 'Nombre del alumno';
+  env.solicitudForm.elements.alumno_rut.value = 'no-es-rut';
+  await env.handlers['solicitud-form:submit'](evento(env.solicitudForm));
+  assert.match(env.mensajes.at(-1).texto, /RUT válido/);
+  assert.equal(env.solicitudGuardada, null);
+  env.solicitudForm.elements.alumno_rut.value = '12345678-9';
+  env.fallarSolicitud = true;
+  await env.handlers['solicitud-form:submit'](evento(env.solicitudForm));
+  assert.match(env.mensajes.at(-1).texto, /solicitud pendiente/);
 });

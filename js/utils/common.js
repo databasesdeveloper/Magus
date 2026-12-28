@@ -36,7 +36,7 @@ export function actualizarCampoRut(input) {
   input.setCustomValidity(input.value && !valido ? 'Ingresa un RUT con números y dígito verificador (0-9 o K).' : '');
 }
 export function inicializarCamposRut() {
-  document.querySelectorAll('input[name="rut"]').forEach(input => {
+  document.querySelectorAll('input[name="rut"], input[name="alumno_rut"]').forEach(input => {
     input.addEventListener('input', () => actualizarCampoRut(input));
     actualizarCampoRut(input);
   });

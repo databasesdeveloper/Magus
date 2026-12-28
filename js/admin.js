@@ -1,12 +1,13 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { comprimirImagen } from './utils/imageCompressor.js';
-import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, formatoRut, actualizarCampoRut, inicializarCamposRut, hoy, mensaje, errorMensaje } from './utils/common.js';
+import { descargarDocumento } from './utils/documentos.mjs';
 import { cargarFotosApoderado, resumenApoderado } from './utils/perfilApoderado.js';
 import { permisos, estadoPermiso, resumenConsentimientos } from './utils/consentimientos.js';
 
 let rol = '';
 inicializarCamposRut();
-const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [], consentimientos: [], notificaciones: [] };
+const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [], consentimientos: [], notificaciones: [], solicitudes: [], eventos: [] };
 const puede = (...roles) => roles.includes(rol);
 const nombreAlumno = id => estado.alumnos.find(item => item.id === id)?.nombre || 'Alumno no disponible';
 const nombreApoderado = id => estado.perfiles.find(item => item.id === id)?.correo || 'Cuenta no disponible';
@@ -41,6 +42,8 @@ function resetFormulario(id) {
   if (form.elements.id) form.elements.id.value = '';
   if (form.elements.fecha) form.elements.fecha.value = hoy();
   if (form.elements.rut) actualizarCampoRut(form.elements.rut);
+  const estadoImagen = form.querySelector('[data-imagen-estado]');
+  if (estadoImagen) estadoImagen.textContent = '';
 }
 async function iniciar(session) {
   if (!session) return;
@@ -53,6 +56,7 @@ async function iniciar(session) {
   $('#app').classList.remove('hidden');
   resetFormulario('publicacion-form');
   resetFormulario('informe-form');
+  resetFormulario('evento-form');
   await cargar();
 }
 async function cargar() {
@@ -60,7 +64,8 @@ async function cargar() {
     supabase.from('publicaciones').select('*').order('fecha', { ascending: false }),
     supabase.from('avisos').select('*').eq('id', 1).single(),
     supabase.from('alumnos').select('*').order('nombre'),
-    supabase.from('consentimientos_alumnos').select('*')
+    supabase.from('consentimientos_alumnos').select('*'),
+    supabase.from('eventos').select('*').order('fecha').order('hora')
   ];
   if (puede('admin', 'educadora')) trabajos.push(supabase.from('evaluaciones').select('*').order('actualizado_en', { ascending: false }));
   if (puede('admin', 'fonoaudiologa')) trabajos.push(supabase.from('informes_fonoaudiologia').select('*').order('fecha', { ascending: false }));
@@ -69,6 +74,7 @@ async function cargar() {
     trabajos.push(supabase.from('apoderados_alumnos').select('*'));
     trabajos.push(supabase.from('datos_apoderados').select('*'));
     trabajos.push(supabase.from('notificaciones_apoderados').select('*').order('creado_en', { ascending: false }));
+    trabajos.push(supabase.from('solicitudes_vinculacion').select('*').order('creado_en', { ascending: false }));
   }
   const resultados = await Promise.all(trabajos);
   let i = 0;
@@ -80,6 +86,7 @@ async function cargar() {
     return { ...alumno, foto_url: foto.signedUrl };
   }));
   estado.consentimientos = comprobar(resultados[i++]);
+  estado.eventos = comprobar(resultados[i++]);
   if (puede('admin', 'educadora')) estado.evaluaciones = comprobar(resultados[i++]);
   if (puede('admin', 'fonoaudiologa')) estado.informes = comprobar(resultados[i++]);
   if (rol === 'admin') {
@@ -89,6 +96,7 @@ async function cargar() {
       ...perfil, fotos: await cargarFotosApoderado(supabase, perfil)
     })));
     estado.notificaciones = comprobar(resultados[i++]);
+    estado.solicitudes = comprobar(resultados[i++]);
   }
   const form = $('#aviso-form');
   form.elements.activo.checked = aviso.activo;
@@ -110,15 +118,22 @@ function renderizar() {
     return `<article class="record"><h4 class="font-bold">${e(p.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(p.fecha))} · ${e(p.categoria)} · ${imagenes} ${imagenes === 1 ? 'foto' : 'fotos'}</p>${botones('publicaciones', p.id)}</article>`;
   }).join('') : '<p class="muted mt-3">No hay publicaciones.</p>';
   if (puede('admin', 'educadora', 'fonoaudiologa')) {
-    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<article class="record"><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(formatoRut(a.rut))} · ${e(a.nivel)}</p></div></div><h5 class="font-bold mt-3">Consentimiento de privacidad</h5>${resumenConsentimientos(estado.consentimientos.find(item => item.alumno_id === a.id))}${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</article>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
+    $('#alumnos-lista').innerHTML = estado.alumnos.length ? estado.alumnos.map(a => `<details class="record-disclosure"><summary><div class="student-row">${a.foto_url ? `<img class="student-photo" src="${e(a.foto_url)}" alt="Foto de ${e(a.nombre)}">` : '<div class="student-photo student-photo-empty" aria-hidden="true">👤</div>'}<div><h4 class="font-bold">${e(a.nombre)}</h4><p class="muted text-sm">${e(formatoRut(a.rut))} · ${e(a.nivel)}</p></div></div></summary><div class="record-disclosure-content"><dl class="student-data-grid"><div><dt>Fecha de nacimiento</dt><dd>${e(formatoFecha(a.fecha_nacimiento))}</dd></div><div><dt>RUT</dt><dd>${e(formatoRut(a.rut))}</dd></div><div><dt>Nivel</dt><dd>${e(a.nivel)}</dd></div><div><dt>Apoderado</dt><dd>${e(a.apoderado_nombre)}</dd></div><div><dt>Contacto</dt><dd>${e(a.apoderado_contacto)}</dd></div></dl><h5 class="font-bold mt-3">Consentimiento de privacidad</h5>${resumenConsentimientos(estado.consentimientos.find(item => item.alumno_id === a.id))}${puede('admin', 'educadora') ? botones('alumnos', a.id) : ''}</div></details>`).join('') : '<p class="muted mt-3">No hay alumnos.</p>';
   }
   if (puede('admin', 'educadora')) {
-    $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="evaluaciones" data-id="${e(v.id)}">Imprimir / PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
+    $('#evaluaciones-lista').innerHTML = estado.evaluaciones.length ? estado.evaluaciones.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.periodo)}</h4><p class="muted text-sm">Comunicación: ${e(v.comunicacion)} · Desarrollo: ${e(v.desarrollo)} · Entorno: ${e(v.entorno)}</p>${botones('evaluaciones', v.id, `<button class="btn btn-light btn-small" data-accion="pdf" data-tipo="evaluaciones" data-id="${e(v.id)}">Descargar PDF</button>`)}</article>`).join('') : '<p class="muted mt-3">No hay evaluaciones.</p>';
   }
   if (puede('admin', 'fonoaudiologa')) {
-    $('#informes-lista').innerHTML = estado.informes.length ? estado.informes.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.tipo)}</h4><p class="muted text-sm">${e(formatoFecha(v.fecha))}</p>${botones('informes', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="informes" data-id="${e(v.id)}">Imprimir / PDF</button>${v.archivo_ruta ? `<button class="btn btn-light btn-small" data-accion="archivo" data-id="${e(v.id)}">Abrir adjunto</button>` : ''}`)}</article>`).join('') : '<p class="muted mt-3">No hay informes.</p>';
+    $('#informes-lista').innerHTML = estado.informes.length ? estado.informes.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.tipo)}</h4><p class="muted text-sm">${e(formatoFecha(v.fecha))}</p>${botones('informes', v.id, `<button class="btn btn-light btn-small" data-accion="pdf" data-tipo="informes" data-id="${e(v.id)}">Descargar PDF</button>${v.archivo_ruta ? `<button class="btn btn-light btn-small" data-accion="archivo" data-id="${e(v.id)}">Abrir adjunto</button>` : ''}`)}</article>`).join('') : '<p class="muted mt-3">No hay informes.</p>';
   }
+  $('#eventos-lista').innerHTML = estado.eventos.length ? estado.eventos.map(evento => `<article class="record"><h4 class="font-bold">${e(evento.titulo)}</h4><p class="muted text-sm">${e(formatoFecha(evento.fecha))} · ${e(evento.hora.slice(0, 5))}</p>${evento.imagen_ruta ? `<p class="muted text-sm">Portada cargada.</p>` : ''}${evento.descripcion ? `<p>${e(evento.descripcion)}</p>` : ''}${botones('eventos', evento.id)}</article>`).join('') : '<p class="muted mt-3">No hay eventos agendados.</p>';
   if (rol === 'admin') {
+    $('#solicitudes-vinculacion-lista').innerHTML = estado.solicitudes.length ? estado.solicitudes.map(solicitud => {
+      const rutNormalizado = formatoRut(solicitud.alumno_rut);
+      const coincidencias = estado.alumnos.filter(alumno => formatoRut(alumno.rut) === rutNormalizado);
+      const estadoLabel = { pendiente: 'Pendiente', aprobada: 'Aprobada', rechazada: 'Rechazada' }[solicitud.estado] || solicitud.estado;
+      return `<article class="record"><h3 class="font-bold">${e(solicitud.alumno_nombre)} · ${e(solicitud.alumno_rut)}</h3><p class="muted text-sm">${e(nombreApoderado(solicitud.apoderado_id))} · ${e(formatoFecha(solicitud.creado_en.slice(0, 10)))} · ${e(estadoLabel)}</p>${solicitud.estado === 'pendiente' ? `<label class="form-label mt-3">Alumno registrado para comparar por RUT<select class="field mt-1" data-solicitud-alumno="${e(solicitud.id)}"><option value="">Selecciona el registro que verificaste</option>${coincidencias.map(alumno => `<option value="${e(alumno.id)}">${e(alumno.nombre)} · ${e(formatoRut(alumno.rut))}</option>`).join('')}</select></label><div class="record-actions"><button class="btn btn-primary btn-small" data-accion="resolver-solicitud" data-id="${e(solicitud.id)}" data-resultado="aprobar">Aprobar vinculación</button><button class="btn btn-danger btn-small" data-accion="resolver-solicitud" data-id="${e(solicitud.id)}" data-resultado="rechazar">Rechazar</button></div>` : ''}</article>`;
+    }).join('') : '<p class="muted mt-3">No hay solicitudes.</p>';
     $('#vinculos-lista').innerHTML = estado.vinculos.length ? estado.vinculos.map(v => `<article class="record"><p>${e(nombreApoderado(v.apoderado_id))} · ${e(nombreAlumno(v.alumno_id))}</p><button class="btn btn-danger btn-small mt-2" data-accion="desvincular" data-apoderado="${e(v.apoderado_id)}" data-alumno="${e(v.alumno_id)}">Desvincular</button></article>`).join('') : '<p class="muted mt-3">No hay vínculos.</p>';
     $('#notificaciones-apoderados').innerHTML = estado.notificaciones.length ? estado.notificaciones.map(n => {
       const detalles = n.detalles || {};
@@ -134,8 +149,8 @@ function renderizar() {
     }).join('') : '<p class="muted mt-3">No hay notificaciones.</p>';
     $('#datos-apoderados-lista').innerHTML = estado.perfiles.length ? estado.perfiles.map(perfil => {
       const datos = estado.datosApoderados.find(item => item.apoderado_id === perfil.id);
-      if (!datos) return `<article class="record"><h4 class="font-bold">${e(perfil.correo)}</h4><p>Datos pendientes.</p></article>`;
-      return `<article class="record">${resumenApoderado(datos, perfil.correo, datos.fotos, true)}</article>`;
+      if (!datos) return `<details class="record-disclosure"><summary><div><h4 class="font-bold">${e(perfil.correo)}</h4><p class="muted text-sm">Datos pendientes.</p></div></summary></details>`;
+      return `<details class="record-disclosure"><summary><div><h4 class="font-bold">${e([datos.nombre, datos.apellido].filter(Boolean).join(' ') || perfil.correo)}</h4><p class="muted text-sm">${e(perfil.correo)} · ${e(datos.telefono || 'Sin teléfono')}</p></div></summary><div class="record-disclosure-content">${resumenApoderado(datos, perfil.correo, datos.fotos, true)}</div></details>`;
     }).join('') : '<p class="muted mt-3">No hay apoderados registrados.</p>';
   }
 }
@@ -216,6 +231,31 @@ manejarFormulario('#aviso-form', async form => {
   catch (error) { await limpiarSubida('galeria', path, error); }
   form.elements.imagen.value = '';
 });
+manejarFormulario('#evento-form', async form => {
+  const { id, titulo, descripcion, fecha, hora } = datos(form);
+  const existente = estado.eventos.find(evento => evento.id === id);
+  const values = {
+    titulo: titulo.trim(), descripcion: descripcion.trim(),
+    fecha, hora, imagen_ruta: existente?.imagen_ruta || null
+  };
+  const file = form.elements.imagen.files[0];
+  let path;
+  if (file) {
+    path = await subir('galeria', await comprimirImagen(file), 'webp', 'image/webp');
+    values.imagen_ruta = path;
+  }
+  try { await guardar('eventos', values, id); }
+  catch (error) { await limpiarSubida('galeria', path, error); }
+  if (path && existente?.imagen_ruta) {
+    const result = await supabase.storage.from('galeria').remove([existente.imagen_ruta]);
+    if (result.error) {
+      console.error('No se pudo borrar la portada anterior del evento:', result.error);
+      resetFormulario('evento-form');
+      return 'El evento se guardó, pero no se pudo borrar la portada anterior de Storage.';
+    }
+  }
+  resetFormulario('evento-form');
+});
 manejarFormulario('#alumno-form', async form => {
   const { id, nombre, rut, fecha_nacimiento, nivel, apoderado_nombre, apoderado_contacto } = datos(form);
   const actual = estado.alumnos.find(alumno => alumno.id === id);
@@ -292,6 +332,25 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const { accion, tipo, id } = button.dataset;
   try {
+    if (accion === 'resolver-solicitud') {
+      const solicitud = estado.solicitudes.find(item => item.id === id && item.estado === 'pendiente');
+      if (!solicitud) throw new Error('La solicitud ya fue resuelta o no está disponible. Actualiza el panel.');
+      const accionSolicitud = button.dataset.resultado;
+      if (!['aprobar', 'rechazar'].includes(accionSolicitud)) throw new Error('La decisión seleccionada no es válida.');
+      const argumentos = { p_id: id, p_accion: accionSolicitud, p_alumno: null };
+      if (accionSolicitud === 'aprobar') {
+        const select = Array.from(document.querySelectorAll('[data-solicitud-alumno]')).find(item => item.dataset.solicitudAlumno === id);
+        if (!select?.value) throw new Error('Selecciona el alumno cuyo nombre y RUT verificaste.');
+        argumentos.p_alumno = select.value;
+      } else if (!confirm('¿Rechazar esta solicitud? No dará acceso a información del alumno.')) return;
+      button.disabled = true;
+      try {
+        comprobar(await supabase.rpc('resolver_solicitud', argumentos));
+        await cargar();
+        mensaje(accionSolicitud === 'aprobar' ? 'Solicitud aprobada y vínculo creado.' : 'Solicitud rechazada.');
+      } finally { button.disabled = false; }
+      return;
+    }
     if (accion === 'leer-notificacion') {
       comprobar(await supabase.from('notificaciones_apoderados').update({ leida_en: new Date().toISOString() }).eq('id', id).select('id').single());
       await cargar(); mensaje('Notificación marcada como leída.'); return;
@@ -305,11 +364,14 @@ document.addEventListener('click', async event => {
     if (!item) throw new Error('El registro ya no está disponible. Actualiza la página.');
     if (accion === 'editar') {
       const forms = { publicaciones: 'publicacion-form', alumnos: 'alumno-form', evaluaciones: 'evaluacion-form', informes: 'informe-form' };
-      formulario(forms[tipo], item);
+      if (tipo === 'eventos') {
+        formulario('evento-form', item);
+        $('#evento-form [data-imagen-estado]').textContent = item.imagen_ruta ? 'Se conservará la portada actual si no eliges otra.' : 'Sin portada guardada.';
+      } else formulario(forms[tipo], item);
     } else if (accion === 'eliminar') {
-      const advertencia = tipo === 'alumnos' ? ' Se eliminarán también sus evaluaciones, informes y vínculos; los adjuntos de informes deben revisarse por separado.' : ' Los archivos asociados no se eliminan automáticamente de Storage.';
+      const advertencia = tipo === 'alumnos' ? ' Se eliminarán también sus evaluaciones, informes y vínculos; los adjuntos de informes deben revisarse por separado.' : tipo === 'eventos' ? ' Se eliminará también su portada de la galería.' : ' Los archivos asociados no se eliminan automáticamente de Storage.';
       if (!confirm(`¿Eliminar este registro?${advertencia}`)) return;
-      const tablas = { publicaciones: 'publicaciones', alumnos: 'alumnos', evaluaciones: 'evaluaciones', informes: 'informes_fonoaudiologia' };
+      const tablas = { publicaciones: 'publicaciones', alumnos: 'alumnos', evaluaciones: 'evaluaciones', informes: 'informes_fonoaudiologia', eventos: 'eventos' };
       comprobar(await supabase.from(tablas[tipo]).delete().eq('id', id).select().single());
       let avisoFoto = '';
       if (tipo === 'alumnos' && item.foto_ruta) {
@@ -319,10 +381,18 @@ document.addEventListener('click', async event => {
           avisoFoto = 'El alumno se eliminó, pero no se pudo borrar su foto de Storage.';
         }
       }
+      if (tipo === 'eventos' && item.imagen_ruta) {
+        const result = await supabase.storage.from('galeria').remove([item.imagen_ruta]);
+        if (result.error) {
+          console.error('No se pudo borrar la portada del evento:', result.error);
+          avisoFoto = 'El evento se eliminó, pero no se pudo borrar su portada de Storage.';
+        }
+      }
       await cargar(); mensaje(avisoFoto || 'Registro eliminado.', Boolean(avisoFoto));
-    } else if (accion === 'imprimir') {
-      if (tipo === 'evaluaciones') imprimir('Resumen de evaluaciones', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Periodo:</strong> ${e(item.periodo)}</p><p><strong>Comunicación Integral:</strong> ${e(item.comunicacion)}\n<strong>Desarrollo Personal y Social:</strong> ${e(item.desarrollo)}\n<strong>Interacción y Comprensión del Entorno:</strong> ${e(item.entorno)}</p><p><strong>Observaciones:</strong> ${e(item.observaciones)}</p>`);
-      else imprimir('Informe fonoaudiológico', `<p><strong>Alumno:</strong> ${e(nombreAlumno(item.alumno_id))}\n<strong>Fecha:</strong> ${e(formatoFecha(item.fecha))}\n<strong>Tipo:</strong> ${e(item.tipo)}</p><p><strong>Diagnóstico / Observación:</strong> ${e(item.diagnostico)}</p><p><strong>Área fonológica:</strong> ${e(item.fonologico)}\n<strong>Área morfosintáctica:</strong> ${e(item.morfosintactico)}\n<strong>Área léxico-semántica:</strong> ${e(item.lexico_semantico)}\n<strong>Área pragmática:</strong> ${e(item.pragmatico)}</p><p><strong>Sugerencias para la casa:</strong> ${e(item.sugerencias)}</p>`);
+    } else if (accion === 'pdf') {
+      button.disabled = true;
+      try { await descargarDocumento(supabase, tipo, id); }
+      finally { button.disabled = false; }
     } else if (accion === 'archivo') {
       const ventana = window.open('', '_blank');
       if (!ventana) throw new Error('Permite ventanas emergentes para abrir el documento.');
