@@ -3,7 +3,7 @@ import { comprimirImagen } from './utils/imageCompressor.js';
 import { $, datos, comprobar, escapeHTML as e, formatoFecha, hoy, mensaje, errorMensaje, imprimir } from './utils/common.js';
 
 let rol = '';
-const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [] };
+const estado = { publicaciones: [], alumnos: [], evaluaciones: [], informes: [], perfiles: [], vinculos: [], datosApoderados: [] };
 const puede = (...roles) => roles.includes(rol);
 const nombreAlumno = id => estado.alumnos.find(item => item.id === id)?.nombre || 'Alumno no disponible';
 const nombreApoderado = id => estado.perfiles.find(item => item.id === id)?.correo || 'Cuenta no disponible';
@@ -62,6 +62,7 @@ async function cargar() {
   if (rol === 'admin') {
     trabajos.push(supabase.from('perfiles_usuarios').select('id,correo').eq('rol', 'apoderado').order('correo'));
     trabajos.push(supabase.from('apoderados_alumnos').select('*'));
+    trabajos.push(supabase.from('datos_apoderados').select('*'));
   }
   const resultados = await Promise.all(trabajos);
   let i = 0;
@@ -77,6 +78,7 @@ async function cargar() {
   if (rol === 'admin') {
     estado.perfiles = comprobar(resultados[i++]);
     estado.vinculos = comprobar(resultados[i++]);
+    estado.datosApoderados = comprobar(resultados[i++]);
   }
   const form = $('#aviso-form');
   form.elements.activo.checked = aviso.activo;
@@ -106,8 +108,29 @@ function renderizar() {
   if (puede('admin', 'fonoaudiologa')) {
     $('#informes-lista').innerHTML = estado.informes.length ? estado.informes.map(v => `<article class="record"><h4 class="font-bold">${e(nombreAlumno(v.alumno_id))} · ${e(v.tipo)}</h4><p class="muted text-sm">${e(formatoFecha(v.fecha))}</p>${botones('informes', v.id, `<button class="btn btn-light btn-small" data-accion="imprimir" data-tipo="informes" data-id="${e(v.id)}">Imprimir / PDF</button>${v.archivo_ruta ? `<button class="btn btn-light btn-small" data-accion="archivo" data-id="${e(v.id)}">Abrir adjunto</button>` : ''}`)}</article>`).join('') : '<p class="muted mt-3">No hay informes.</p>';
   }
-  if (rol === 'admin') $('#vinculos-lista').innerHTML = estado.vinculos.length ? estado.vinculos.map(v => `<article class="record"><p>${e(nombreApoderado(v.apoderado_id))} · ${e(nombreAlumno(v.alumno_id))}</p><button class="btn btn-danger btn-small mt-2" data-accion="desvincular" data-apoderado="${e(v.apoderado_id)}" data-alumno="${e(v.alumno_id)}">Desvincular</button></article>`).join('') : '<p class="muted mt-3">No hay vínculos.</p>';
+  if (rol === 'admin') {
+    $('#vinculos-lista').innerHTML = estado.vinculos.length ? estado.vinculos.map(v => `<article class="record"><p>${e(nombreApoderado(v.apoderado_id))} · ${e(nombreAlumno(v.alumno_id))}</p><button class="btn btn-danger btn-small mt-2" data-accion="desvincular" data-apoderado="${e(v.apoderado_id)}" data-alumno="${e(v.alumno_id)}">Desvincular</button></article>`).join('') : '<p class="muted mt-3">No hay vínculos.</p>';
+    $('#datos-apoderados-lista').innerHTML = estado.perfiles.length ? estado.perfiles.map(perfil => {
+      const datos = estado.datosApoderados.find(item => item.apoderado_id === perfil.id);
+      if (!datos) return `<article class="record"><h4 class="font-bold">${e(perfil.correo)}</h4><p>Datos pendientes.</p></article>`;
+      const foto = (ruta, etiqueta) => ruta ? `<button type="button" class="btn btn-light btn-small mt-2" data-foto-apoderado="${e(ruta)}">${e(etiqueta)}</button>` : '';
+      return `<article class="record"><h4 class="font-bold">${e(`${datos.nombre || ''} ${datos.apellido || ''}`.trim() || perfil.correo)}</h4><p>Correo: ${e(perfil.correo)}\nTeléfono: ${e(datos.telefono || 'Pendiente')}\nNacimiento: ${e(formatoFecha(datos.fecha_nacimiento) || 'Pendiente')}\nRUT: ${e(datos.rut || 'Pendiente')}\nDirección: ${e(datos.direccion || 'Pendiente')}</p>${foto(datos.foto_ruta, 'Ver foto del apoderado')}${[1, 2].map(n => datos[`responsable_${n}_nombre`] ? `<p>Responsable ${n}: ${e(datos[`responsable_${n}_nombre`])}</p>${foto(datos[`responsable_${n}_foto_ruta`], `Ver foto del responsable ${n}`)}` : '').join('')}</article>`;
+    }).join('') : '<p class="muted mt-3">No hay apoderados registrados.</p>';
+  }
 }
+$('#datos-apoderados-lista').addEventListener('click', async event => {
+  const button = event.target.closest('[data-foto-apoderado]');
+  if (!button) return;
+  try {
+    const ventana = window.open('', '_blank');
+    if (!ventana) throw new Error('Permite ventanas emergentes para ver la foto.');
+    ventana.opener = null;
+    try {
+      const foto = comprobar(await supabase.storage.from('fotos_apoderados').createSignedUrl(button.dataset.fotoApoderado, 60));
+      ventana.location.href = foto.signedUrl;
+    } catch (error) { ventana.close(); throw error; }
+  } catch (error) { errorMensaje(error); }
+});
 function formulario(id, campos) {
   const form = $(`#${id}`);
   Object.entries(campos).forEach(([key, value]) => {

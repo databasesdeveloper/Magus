@@ -1,14 +1,21 @@
 import { supabase, exigirConfiguracion } from './supabaseClient.js';
-import { $, datos, comprobar, escapeHTML as e, formatoFecha, mensaje, errorMensaje } from './utils/common.js';
+import { comprimirImagen } from './utils/imageCompressor.js';
+import { $, datos, comprobar, escapeHTML as e, formatoFecha, hoy, mensaje, errorMensaje } from './utils/common.js';
 
 let modo = 'ingresar';
 let reenvioDisponible = false;
+let usuarioActual = null;
+let datosActuales = null;
+const camposPerfil = ['nombre', 'apellido', 'telefono', 'fecha_nacimiento', 'rut', 'direccion'];
+document.querySelectorAll('input[name="fecha_nacimiento"]').forEach(input => { input.max = hoy(); });
 const urlRedireccionApoderados = () => /^https?:$/.test(location.protocol) ? `${location.origin}/apoderados` : '';
 document.querySelectorAll('[data-auth-tab]').forEach(button => button.addEventListener('click', () => {
   modo = button.dataset.authTab;
   document.querySelectorAll('[data-auth-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
   $('#auth-submit').textContent = modo === 'ingresar' ? 'Ingresar' : 'Crear cuenta';
   $('#registro-info').classList.toggle('hidden', modo !== 'registro');
+  $('#registro-datos').classList.toggle('hidden', modo !== 'registro');
+  $('#registro-datos').disabled = modo !== 'registro';
   $('#resend-confirmation').classList.toggle('hidden', modo !== 'registro' && !reenvioDisponible);
   $('#auth-form').elements.password.autocomplete = modo === 'registro' ? 'new-password' : 'current-password';
 }));
@@ -19,10 +26,15 @@ $('#auth-form').addEventListener('submit', async event => {
   button.disabled = true;
   try {
     const client = exigirConfiguracion();
-    const { email, password } = datos(form);
+    const valores = datos(form);
+    const { email, password } = valores;
     if (modo === 'registro') {
       const redirectTo = urlRedireccionApoderados();
-      const { data, error } = await client.auth.signUp({ email, password, options: redirectTo ? { emailRedirectTo: redirectTo } : {} });
+      const datosApoderado = Object.fromEntries(camposPerfil.map(campo => [campo, valores[campo].trim()]));
+      if (Object.values(datosApoderado).some(valor => !valor)) throw new Error('Completa todos los datos del apoderado.');
+      const options = { data: { datos_apoderado: datosApoderado } };
+      if (redirectTo) options.emailRedirectTo = redirectTo;
+      const { data, error } = await client.auth.signUp({ email, password, options });
       if (error) throw error;
       if (data.session) {
         await mostrarSesion(data.session);
@@ -71,6 +83,9 @@ $('#logout').addEventListener('click', async () => {
     $('#portal').classList.add('hidden');
     $('#auth').classList.remove('hidden');
     $('#contenido').replaceChildren();
+    usuarioActual = null;
+    datosActuales = null;
+    $('#perfil-form').reset();
     mensaje('Sesión cerrada.');
   } catch (error) { errorMensaje(error); }
 });
@@ -78,10 +93,114 @@ async function mostrarSesion(session) {
   if (!session) return;
   const perfil = comprobar(await supabase.from('perfiles_usuarios').select('rol').eq('id', session.user.id).single());
   if (perfil.rol !== 'apoderado') throw new Error('Esta cuenta no es de apoderado. Usa el acceso de funcionarios.');
-  const alumnos = comprobar(await supabase.from('alumnos').select('id,nombre,nivel,foto_ruta').order('nombre'));
+  usuarioActual = session.user;
+  datosActuales = comprobar(await supabase.from('datos_apoderados').select('*').eq('apoderado_id', usuarioActual.id).maybeSingle());
+  mostrarFormularioPerfil();
   $('#usuario').textContent = session.user.email;
   $('#auth').classList.add('hidden');
   $('#portal').classList.remove('hidden');
+  if (!perfilCompleto()) {
+    $('#contenido').replaceChildren();
+    mensaje('Completa tus datos y agrega tu foto para continuar.', true);
+    return;
+  }
+  await mostrarAlumnos();
+}
+function perfilCompleto() {
+  return datosActuales && camposPerfil.every(campo => String(datosActuales[campo] || '').trim()) && datosActuales.foto_ruta;
+}
+function mostrarFormularioPerfil() {
+  const form = $('#perfil-form');
+  form.reset();
+  [...camposPerfil, 'responsable_1_nombre', 'responsable_2_nombre'].forEach(campo => {
+    form.elements[campo].value = datosActuales?.[campo] || '';
+  });
+  form.elements.foto.required = !datosActuales?.foto_ruta;
+  $('#foto-estado').textContent = datosActuales?.foto_ruta ? ' Foto guardada.' : ' Foto obligatoria.';
+  [1, 2].forEach(numero => {
+    $(`#responsable-${numero}-estado`).textContent = datosActuales?.[`responsable_${numero}_foto_ruta`] ? ' Foto guardada.' : '';
+  });
+  document.querySelectorAll('[data-foto-perfil]').forEach(button => {
+    button.classList.toggle('hidden', !datosActuales?.[button.dataset.fotoPerfil]);
+  });
+}
+$('#perfil-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  const subidas = [];
+  let guardado = false;
+  try {
+    if (!usuarioActual) throw new Error('Inicia sesión para guardar tus datos.');
+    const values = { apoderado_id: usuarioActual.id };
+    camposPerfil.forEach(campo => { values[campo] = form.elements[campo].value.trim(); });
+    if (camposPerfil.some(campo => !values[campo])) throw new Error('Completa todos tus datos.');
+    const fotos = [{ campo: 'foto_ruta', input: 'foto' }];
+    for (const numero of [1, 2]) {
+      const nombre = form.elements[`responsable_${numero}_nombre`].value.trim();
+      const file = form.elements[`responsable_${numero}_foto`].files[0];
+      const anterior = datosActuales?.[`responsable_${numero}_foto_ruta`];
+      if (!nombre && file) throw new Error(`Escribe el nombre del responsable ${numero}.`);
+      if (nombre && !file && !anterior) throw new Error(`Agrega la foto del responsable ${numero}.`);
+      values[`responsable_${numero}_nombre`] = nombre || null;
+      fotos.push({ campo: `responsable_${numero}_foto_ruta`, input: `responsable_${numero}_foto`, quitar: !nombre });
+    }
+    for (const foto of fotos) {
+      const file = form.elements[foto.input].files[0];
+      values[foto.campo] = foto.quitar ? null : datosActuales?.[foto.campo] || null;
+      if (file) {
+        const blob = await comprimirImagen(file);
+        const path = `${usuarioActual.id}/${crypto.randomUUID()}.webp`;
+        comprobar(await supabase.storage.from('fotos_apoderados').upload(path, blob, { contentType: 'image/webp', upsert: false }));
+        subidas.push(path);
+        values[foto.campo] = path;
+      }
+    }
+    if (!values.foto_ruta) throw new Error('Agrega tu foto para continuar.');
+    comprobar(await supabase.from('datos_apoderados').upsert(values));
+    guardado = true;
+    const anteriores = fotos.map(foto => datosActuales?.[foto.campo]).filter(path => path && !Object.values(values).includes(path));
+    datosActuales = values;
+    mostrarFormularioPerfil();
+    if (anteriores.length) {
+      const result = await supabase.storage.from('fotos_apoderados').remove(anteriores);
+      if (result.error) {
+        console.error(result.error);
+        mensaje('Los datos se guardaron, pero no se pudieron eliminar fotos anteriores. Contacta a la administración.', true);
+        return;
+      }
+    }
+    await mostrarAlumnos();
+    mensaje('Tus datos se guardaron correctamente.');
+  } catch (error) {
+    if (subidas.length && !guardado) {
+      try {
+        comprobar(await supabase.storage.from('fotos_apoderados').remove(subidas));
+      } catch (errorLimpieza) {
+        console.error(errorLimpieza);
+        error = new Error(`${error.message} No se pudieron eliminar las fotos recién subidas; contacta a la administración.`);
+      }
+    }
+    if (guardado) error = new Error(`Tus datos se guardaron, pero ocurrió un error al actualizar el portal: ${error.message}`);
+    errorMensaje(error);
+  } finally { button.disabled = false; }
+});
+$('#perfil-form').addEventListener('click', async event => {
+  const button = event.target.closest('[data-foto-perfil]');
+  if (!button) return;
+  try {
+    const ventana = window.open('', '_blank');
+    if (!ventana) throw new Error('Permite ventanas emergentes para ver la foto.');
+    ventana.opener = null;
+    try {
+      const foto = comprobar(await supabase.storage.from('fotos_apoderados').createSignedUrl(datosActuales[button.dataset.fotoPerfil], 60));
+      ventana.location.href = foto.signedUrl;
+    } catch (error) { ventana.close(); throw error; }
+  } catch (error) { errorMensaje(error); }
+});
+async function mostrarAlumnos() {
+  const alumnos = comprobar(await supabase.from('alumnos').select('id,nombre,nivel,foto_ruta').order('nombre'));
   if (!alumnos.length) {
     $('#contenido').innerHTML = '<div class="card panel"><h2 class="font-black text-xl">Tu cuenta aún no está vinculada</h2><p class="muted mt-3">Comunícate con la escuela para verificar tu identidad y solicitar la vinculación de tus niños.</p><a class="btn btn-primary mt-5" href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">Contactar a la escuela</a></div>';
     return;

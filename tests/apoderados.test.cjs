@@ -1,0 +1,147 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+
+function crearEntorno() {
+  const handlers = {};
+  const mensajes = [];
+  const subidas = [];
+  const eliminadas = [];
+  let guardado = null;
+  let signup = null;
+  let consultaAlumnos = 0;
+  let fallarGuardado = false;
+  const elemento = id => ({
+    id, dataset: {}, disabled: false, textContent: '', innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener(tipo, fn) { handlers[`${id}:${tipo}`] = fn; },
+    replaceChildren() {}
+  });
+  const nombres = ['email', 'password', 'nombre', 'apellido', 'telefono', 'fecha_nacimiento', 'rut', 'direccion',
+    'foto', 'responsable_1_nombre', 'responsable_1_foto', 'responsable_2_nombre', 'responsable_2_foto'];
+  const campos = () => Object.fromEntries(nombres.map(nombre => [nombre, { value: '', files: [] }]));
+  const auth = { ...elemento('auth-form'), elements: campos(), reset() {} };
+  const submit = { disabled: false };
+  const perfil = { ...elemento('perfil-form'), elements: campos(), reset() {}, querySelector: () => submit };
+  const ids = ['auth-submit', 'registro-info', 'registro-datos', 'resend-confirmation', 'logout', 'portal', 'auth',
+    'contenido', 'usuario', 'foto-estado', 'responsable-1-estado', 'responsable-2-estado'];
+  const elementos = Object.fromEntries(ids.map(id => [id, elemento(id)]));
+  elementos['auth-form'] = auth;
+  elementos['perfil-form'] = perfil;
+  const tabs = ['ingresar', 'registro'].map(tab => ({ ...elemento(tab), dataset: { authTab: tab } }));
+  const session = { user: { id: 'user-1', email: 'test@example.org' } };
+  const supabase = {
+    auth: {
+      getSession: async () => ({ data: { session: null }, error: null }),
+      signUp: async payload => { signup = payload; return { data: { session: null }, error: null }; },
+      signInWithPassword: async () => ({ data: { session }, error: null })
+    },
+    from(tabla) {
+      const query = {
+        select() { return this; },
+        eq() { return this; },
+        single: async () => ({ data: { rol: 'apoderado' } }),
+        maybeSingle: async () => ({ data: guardado }),
+        order: async () => { if (tabla === 'alumnos') consultaAlumnos++; return { data: [] }; },
+        upsert: async values => {
+          if (fallarGuardado) return { error: new Error('Error de prueba') };
+          guardado = { ...values };
+          return { data: null };
+        }
+      };
+      return query;
+    },
+    storage: { from: () => ({
+      upload: async path => { subidas.push(path); return { data: {} }; },
+      remove: async paths => { eliminadas.push(...paths); return { data: {} }; }
+    }) }
+  };
+  const sandbox = {
+    document: {
+      querySelectorAll: selector => selector === '[data-auth-tab]' ? tabs : []
+    },
+    location: { protocol: 'https:', origin: 'https://escuela.example' },
+    crypto: { randomUUID: () => `foto-${subidas.length + 1}` },
+    supabase,
+    exigirConfiguracion: () => supabase,
+    comprimirImagen: async () => ({}),
+    $: selector => elementos[selector.slice(1)],
+    datos: form => Object.fromEntries(Object.entries(form.elements).map(([key, value]) => [key, value.value])),
+    comprobar: result => { if (result.error) throw result.error; return result.data; },
+    e: value => String(value ?? ''),
+    formatoFecha: value => value,
+    hoy: () => '2026-12-28',
+    mensaje: (texto, error) => mensajes.push({ texto, error }),
+    errorMensaje: error => mensajes.push({ texto: error.message, error: true }),
+    console
+  };
+  const codigo = readFileSync(join(__dirname, '..', 'js', 'apoderados.js'), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '');
+  vm.runInNewContext(codigo, sandbox);
+  return {
+    handlers, tabs, auth, perfil, mensajes, subidas, eliminadas, submit,
+    get guardado() { return guardado; },
+    get signup() { return signup; },
+    get consultaAlumnos() { return consultaAlumnos; },
+    set fallarGuardado(value) { fallarGuardado = value; }
+  };
+}
+
+const llenarDatos = form => {
+  Object.entries({ nombre: 'Ana', apellido: 'Prueba', telefono: '12345678', fecha_nacimiento: '1990-01-01',
+    rut: '12345678-9', direccion: 'Dirección de prueba' }).forEach(([campo, valor]) => { form.elements[campo].value = valor; });
+};
+const evento = form => ({ preventDefault() {}, currentTarget: form });
+
+test('registro conserva los datos y espera confirmación antes de pedir la foto', async () => {
+  const env = crearEntorno();
+  env.handlers['registro:click']();
+  llenarDatos(env.auth);
+  env.auth.elements.email.value = 'test@example.org';
+  env.auth.elements.password.value = 'password123';
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  assert.equal(env.signup.options.data.datos_apoderado.nombre, 'Ana');
+  assert.equal(env.signup.options.emailRedirectTo, 'https://escuela.example/apoderados');
+  assert.match(env.mensajes.at(-1).texto, /confirmar la cuenta/);
+  assert.equal(env.auth.elements.email.value, 'test@example.org');
+  assert.equal(env.auth.elements.password.value, '');
+});
+
+test('cuenta existente debe completar su perfil antes de mostrar alumnos', async () => {
+  const env = crearEntorno();
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  assert.equal(env.consultaAlumnos, 0);
+  assert.equal(env.perfil.elements.foto.required, true);
+  assert.match(env.mensajes.at(-1).texto, /Completa tus datos/);
+});
+
+test('responsables requieren nombre y foto; guarda fotos privadas y limpia ante errores', async () => {
+  const env = crearEntorno();
+  await env.handlers['auth-form:submit'](evento(env.auth));
+  llenarDatos(env.perfil);
+  env.perfil.elements.foto.files = [{}];
+  env.perfil.elements.responsable_1_nombre.value = 'Responsable';
+  await env.handlers['perfil-form:submit'](evento(env.perfil));
+  assert.match(env.mensajes.at(-1).texto, /foto del responsable 1/);
+  assert.equal(env.subidas.length, 0);
+  env.perfil.elements.responsable_1_foto.files = [{}];
+  env.fallarGuardado = true;
+  await env.handlers['perfil-form:submit'](evento(env.perfil));
+  assert.deepEqual(env.eliminadas, env.subidas);
+  env.fallarGuardado = false;
+  await env.handlers['perfil-form:submit'](evento(env.perfil));
+  assert.match(env.guardado.foto_ruta, /^user-1\//);
+  assert.match(env.guardado.responsable_1_foto_ruta, /^user-1\//);
+  assert.equal(env.guardado.responsable_2_nombre, null);
+  assert.equal(env.consultaAlumnos, 1);
+  const anterior = env.guardado.responsable_1_foto_ruta;
+  env.perfil.elements.foto.files = [];
+  env.perfil.elements.responsable_1_foto.files = [];
+  env.perfil.elements.responsable_1_nombre.value = '';
+  await env.handlers['perfil-form:submit'](evento(env.perfil));
+  assert.equal(env.guardado.responsable_1_nombre, null);
+  assert.equal(env.guardado.responsable_1_foto_ruta, null);
+  assert.ok(env.eliminadas.includes(anterior));
+});

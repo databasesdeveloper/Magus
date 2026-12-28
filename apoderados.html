@@ -5,11 +5,34 @@
 <main class="wrap"><div id="mensaje" role="status" tabindex="-1" hidden></div>
 <div id="auth" class="auth-box card"><p class="eyebrow">Juntos acompañamos su crecimiento</p><h1 class="text-3xl font-black mt-3">Portal de apoderados</h1><p class="muted mt-2">Consulta las evaluaciones e informes de tus niños.</p>
   <div class="tabs mt-6" role="group" aria-label="Opciones de acceso"><button type="button" class="active" data-auth-tab="ingresar">Ingresar</button><button type="button" data-auth-tab="registro">Crear cuenta</button></div>
-  <form id="auth-form" class="form-grid mt-5"><label class="form-label">Correo electrónico <input class="field mt-1" name="email" type="email" autocomplete="email" required></label><label class="form-label">Contraseña <input class="field mt-1" name="password" type="password" minlength="8" autocomplete="current-password" required></label><button class="btn btn-primary" id="auth-submit">Ingresar</button></form>
+  <form id="auth-form" class="form-grid mt-5"><label class="form-label">Correo electrónico <input class="field mt-1" name="email" type="email" autocomplete="email" required></label><label class="form-label">Contraseña <input class="field mt-1" name="password" type="password" minlength="8" autocomplete="current-password" required></label>
+    <fieldset id="registro-datos" class="form-grid hidden" disabled><legend class="font-bold">Datos del apoderado</legend>
+      <label class="form-label">Nombre <input class="field mt-1" name="nombre" autocomplete="given-name" maxlength="100" required></label>
+      <label class="form-label">Apellido <input class="field mt-1" name="apellido" autocomplete="family-name" maxlength="100" required></label>
+      <label class="form-label">Teléfono WhatsApp <input class="field mt-1" name="telefono" type="tel" autocomplete="tel" maxlength="30" required></label>
+      <label class="form-label">Fecha de nacimiento <input class="field mt-1" name="fecha_nacimiento" type="date" required></label>
+      <label class="form-label">RUT <input class="field mt-1" name="rut" maxlength="20" required></label>
+      <label class="form-label">Dirección particular <input class="field mt-1" name="direccion" autocomplete="street-address" maxlength="250" required></label>
+      <p class="muted text-sm">Después de confirmar tu correo, deberás agregar tu foto al ingresar.</p>
+    </fieldset><button class="btn btn-primary" id="auth-submit">Ingresar</button></form>
   <button class="btn btn-light mt-3 hidden" id="resend-confirmation" type="button">Reenviar correo de confirmación</button>
   <p id="registro-info" class="muted text-sm mt-4 hidden">Después de confirmar tu correo, contacta a la escuela para verificar tu identidad y vincular tu cuenta. Registrarte no otorga acceso automático a información de alumnos.</p>
   <p class="mt-4 text-sm"><a href="https://wa.me/56936574047" target="_blank" rel="noopener noreferrer">¿Necesitas ayuda? Escríbenos por WhatsApp ↗</a></p>
 </div>
-<div id="portal" class="hidden py-10"><div class="flex flex-wrap justify-between gap-4 items-center"><div><p class="eyebrow">Portal de apoderados</p><h1 class="text-3xl font-black mt-2">Bienvenido a Magus</h1><p class="muted" id="usuario"></p></div><button id="logout" class="btn btn-light">Cerrar sesión</button></div><div id="contenido" class="mt-8"></div></div>
+<div id="portal" class="hidden py-10"><div class="flex flex-wrap justify-between gap-4 items-center"><div><p class="eyebrow">Portal de apoderados</p><h1 class="text-3xl font-black mt-2">Bienvenido a Magus</h1><p class="muted" id="usuario"></p></div><button id="logout" class="btn btn-light">Cerrar sesión</button></div>
+  <section class="card panel mt-8"><h2 class="text-xl font-black">Mis datos y responsables</h2><p id="perfil-info" class="muted mt-2">Estos datos y fotos son privados. Solo tú y la administración pueden verlos. Puedes agregar hasta dos responsables para tu cuenta.</p>
+    <form id="perfil-form" class="form-grid mt-5"><div class="form-grid two">
+      <label class="form-label">Nombre <input class="field mt-1" name="nombre" autocomplete="given-name" maxlength="100" required></label>
+      <label class="form-label">Apellido <input class="field mt-1" name="apellido" autocomplete="family-name" maxlength="100" required></label>
+      <label class="form-label">Teléfono WhatsApp <input class="field mt-1" name="telefono" type="tel" autocomplete="tel" maxlength="30" required></label>
+      <label class="form-label">Fecha de nacimiento <input class="field mt-1" name="fecha_nacimiento" type="date" required></label>
+      <label class="form-label">RUT <input class="field mt-1" name="rut" maxlength="20" required></label>
+      <label class="form-label">Dirección particular <input class="field mt-1" name="direccion" autocomplete="street-address" maxlength="250" required></label>
+      <label class="form-label">Tu foto <input class="field mt-1" name="foto" type="file" accept="image/*"><span id="foto-estado" class="muted text-sm"></span></label><button class="btn btn-light btn-small hidden" type="button" data-foto-perfil="foto_ruta">Ver mi foto</button>
+    </div>
+    <fieldset class="form-grid"><legend class="font-bold">Responsable 1 (opcional)</legend><label class="form-label">Nombre completo <input class="field mt-1" name="responsable_1_nombre" maxlength="200"></label><label class="form-label">Foto <input class="field mt-1" name="responsable_1_foto" type="file" accept="image/*"><span id="responsable-1-estado" class="muted text-sm"></span></label><button class="btn btn-light btn-small hidden" type="button" data-foto-perfil="responsable_1_foto_ruta">Ver foto</button></fieldset>
+    <fieldset class="form-grid"><legend class="font-bold">Responsable 2 (opcional)</legend><label class="form-label">Nombre completo <input class="field mt-1" name="responsable_2_nombre" maxlength="200"></label><label class="form-label">Foto <input class="field mt-1" name="responsable_2_foto" type="file" accept="image/*"><span id="responsable-2-estado" class="muted text-sm"></span></label><button class="btn btn-light btn-small hidden" type="button" data-foto-perfil="responsable_2_foto_ruta">Ver foto</button></fieldset>
+    <p class="muted text-sm">Para quitar un responsable, borra su nombre y guarda. Para conservar una foto, deja vacío el selector de archivo.</p><button class="btn btn-primary" type="submit">Guardar mis datos</button></form>
+  </section><div id="contenido" class="mt-8"></div></div>
 </main><div id="impresion"></div>
 </body></html>

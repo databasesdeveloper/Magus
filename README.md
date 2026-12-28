@@ -9,7 +9,8 @@ magus/
 ├── schema.sql
 ├── migrations/
 │   ├── 20261228_galeria_multiple_y_aviso_banner.sql
-│   └── 20261228_fotos_privadas_alumnos.sql
+│   ├── 20261228_fotos_privadas_alumnos.sql
+│   └── 20261228_datos_apoderados.sql
 ├── index.html
 ├── admin.html
 ├── apoderados.html
@@ -45,10 +46,11 @@ magus/
 
 Si ya ejecutaste la versión anterior de `schema.sql`, **no la vuelvas a ejecutar**. Ejecuta una sola vez `migrations/20261228_galeria_multiple_y_aviso_banner.sql` en el SQL Editor. Añade soporte para varias fotos por publicación y una imagen para el aviso principal, y conserva las fotos existentes.
 Para habilitar fotos privadas por alumno, ejecuta también `migrations/20261228_fotos_privadas_alumnos.sql`. Si todavía no aplicaste la migración anterior, ejecuta primero la de galería y avisos. Las fotos de alumnos quedan en un bucket privado; solo el personal puede gestionarlas y solo los apoderados vinculados pueden leerlas.
+Para habilitar los datos y fotos de apoderados, ejecuta una vez `migrations/20261228_datos_apoderados.sql`. No la ejecutes si instalaste el `schema.sql` actualizado desde cero. Aplícala inmediatamente antes de publicar la versión del portal que depende de ella: desde ese momento las cuentas existentes no podrán consultar información de alumnos hasta completar su perfil.
 
 ## Acceso de apoderados
 
-El apoderado crea su propia cuenta en `/apoderados` y confirma el correo. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos y un alumno a varios apoderados; el administrador puede revocar cada vínculo.
+El apoderado crea su propia cuenta en `/apoderados`, proporcionando nombre, apellido, teléfono, fecha de nacimiento, RUT y dirección, y confirma el correo. Al ingresar debe agregar una foto; las cuentas existentes también deben completar los datos pendientes. Puede añadir hasta dos responsables para su cuenta, cada uno con nombre y foto. Estos responsables no reciben cuentas ni acceso automático. Los datos y las fotos son privados, visibles solo para el apoderado y administración. Los datos iniciales también se guardan en los metadatos de Supabase Auth; considera ambas ubicaciones al definir eliminación y retención. Un administrador debe verificar su identidad y su relación con el niño fuera de la aplicación y vincular su cuenta desde **Apoderados** en el panel. Nunca se concede acceso solo por conocer un RUT o un correo. Una cuenta puede vincularse a varios alumnos y un alumno a varios apoderados; el administrador puede revocar cada vínculo.
 
 La administración y las educadoras gestionan alumnos y evaluaciones. La administración y la fonoaudióloga gestionan informes y archivos privados; las educadoras no pueden leerlos. La fonoaudióloga puede consultar la nómina, pero no las evaluaciones. El personal puede gestionar publicaciones y avisos. Los apoderados solo leen los datos asociados a sus vínculos. La seguridad se aplica mediante RLS, no solo ocultando botones.
 Un informe existente no se puede trasladar a otro alumno: crea uno nuevo si corresponde.
@@ -57,6 +59,7 @@ Un informe existente no se puede trasladar a otro alumno: crea uno nuevo si corr
 
 - Antes de publicar fotos, el personal debe comprobar la autorización de imagen de **todas** las personas que aparezcan. La aplicación registra la autorización, pero no reconoce personas ni impide automáticamente publicar imágenes sin consentimiento.
 - La foto privada del perfil del alumno no se publica en la galería. Verifica la autorización correspondiente antes de cargarla y limita el acceso a funcionarios y apoderados vinculados.
+- Las fotos de apoderados y responsables también son privadas. Al eliminar cuentas, revisa y borra sus objetos de Storage conforme a las políticas de retención; la eliminación de la cuenta no elimina automáticamente esos archivos.
 - El horario no fue proporcionado: se muestra una indicación para consultarlo, en vez de inventarlo.
 - Las fotos de galería y los banners de avisos se convierten en el navegador a WebP con calidad 0,75 y ancho máximo de 1280 px. Son públicos. Los respaldos de informes se guardan en un bucket privado y se abren mediante enlaces firmados de 60 segundos.
 - Al reemplazar la imagen del aviso o borrar una publicación, informe o alumno, los archivos antiguos **no se eliminan automáticamente**. Un administrador debe revisar y borrar los objetos huérfanos desde Storage conforme a las políticas de retención de la escuela. No borres archivos que aún estén vinculados. También deben contemplarse las copias de seguridad y las políticas de eliminación de Supabase.
