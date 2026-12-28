@@ -2,31 +2,66 @@ import { supabase, exigirConfiguracion } from './supabaseClient.js';
 import { $, datos, comprobar, escapeHTML as e, formatoFecha, mensaje, errorMensaje } from './utils/common.js';
 
 let modo = 'ingresar';
+let reenvioDisponible = false;
+const urlRedireccionApoderados = () => /^https?:$/.test(location.protocol) ? `${location.origin}/apoderados` : '';
 document.querySelectorAll('[data-auth-tab]').forEach(button => button.addEventListener('click', () => {
   modo = button.dataset.authTab;
   document.querySelectorAll('[data-auth-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
   $('#auth-submit').textContent = modo === 'ingresar' ? 'Ingresar' : 'Crear cuenta';
   $('#registro-info').classList.toggle('hidden', modo !== 'registro');
+  $('#resend-confirmation').classList.toggle('hidden', modo !== 'registro' && !reenvioDisponible);
   $('#auth-form').elements.password.autocomplete = modo === 'registro' ? 'new-password' : 'current-password';
 }));
 $('#auth-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const form = event.currentTarget;
   const button = $('#auth-submit');
   button.disabled = true;
   try {
     const client = exigirConfiguracion();
-    const { email, password } = datos(event.currentTarget);
+    const { email, password } = datos(form);
     if (modo === 'registro') {
-      const { data, error } = await client.auth.signUp({ email, password, options: { emailRedirectTo: `${location.origin}/apoderados` } });
+      const redirectTo = urlRedireccionApoderados();
+      const { data, error } = await client.auth.signUp({ email, password, options: redirectTo ? { emailRedirectTo: redirectTo } : {} });
       if (error) throw error;
-      if (data.session) await mostrarSesion(data.session);
-      mensaje('Si el registro fue aceptado, revisa tu correo para confirmar la cuenta. Luego solicita a la escuela la vinculación.');
+      if (data.session) {
+        await mostrarSesion(data.session);
+        reenvioDisponible = false;
+        $('#resend-confirmation').classList.add('hidden');
+        form.reset();
+      } else {
+        reenvioDisponible = true;
+        $('#resend-confirmation').classList.remove('hidden');
+        form.elements.password.value = '';
+        mensaje('Revisa tu correo para confirmar la cuenta. Si no llega, puedes solicitar otro enlace aquí.');
+      }
     } else {
       const { data, error } = await client.auth.signInWithPassword({ email, password });
-      if (error) throw error;
+      if (error) {
+        if (error.code === 'email_not_confirmed' || error.message === 'Email not confirmed') {
+          reenvioDisponible = true;
+          $('#resend-confirmation').classList.remove('hidden');
+        }
+        throw error;
+      }
       await mostrarSesion(data.session);
+      form.reset();
     }
-    event.target.reset();
+  } catch (error) { errorMensaje(error); }
+  finally { button.disabled = false; }
+});
+$('#resend-confirmation').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const email = $('#auth-form').elements.email;
+  if (!email.reportValidity()) return;
+  button.disabled = true;
+  try {
+    const request = { type: 'signup', email: email.value.trim() };
+    const redirectTo = urlRedireccionApoderados();
+    if (redirectTo) request.options = { emailRedirectTo: redirectTo };
+    const { error } = await exigirConfiguracion().auth.resend(request);
+    if (error) throw error;
+    mensaje('Si la cuenta necesita confirmación, enviaremos un nuevo enlace. Revisa también la carpeta de spam.');
   } catch (error) { errorMensaje(error); }
   finally { button.disabled = false; }
 });
